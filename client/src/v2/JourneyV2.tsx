@@ -6,12 +6,16 @@
  * section and the page does not scroll while the story plays: one swipe /
  * wheel flick / keypress advances exactly ONE beat (timeline.ts BEATS),
  * and each beat is a TIME-BASED gsap tween on the scene's progress number
- * — the same ~1–2s for everyone, never flick speed. Input during a
+ * — the same ~1–2s for everyone, never flick speed. Beats marked `auto`
+ * chain forward off the previous beat without billing a gesture (the ch4
+ * filter cascade — the whole story costs 5 swipes). Input during a
  * transition is queued (max 1) or ignored; stepping back plays the beat
- * in reverse. After the last beat the page unlocks and the tail (live
- * demo → FAQ → join → footer) scrolls natively; an upward gesture at the
- * very top steps back INTO the story. "Skip to the live demo" and the
- * header Join pill work at any beat.
+ * in reverse, one beat at a time (back never auto-chains). After the last
+ * beat the page unlocks and the tail (live demo → FAQ → join → footer)
+ * scrolls natively; an upward gesture at the very top steps back INTO the
+ * story. "Skip to the live demo" and the header Join pill work at any
+ * beat. All pacing constants (durations, auto flags, gesture thresholds)
+ * live in timeline.ts.
  *
  * ch4 is rebuilt as pure DOM: a dense field of REAL restaurant tiles (the
  * wall data) is narrowed by four labelled filter beats — Area → Budget →
@@ -34,7 +38,12 @@ import VenueNote from '../components/VenueNote'
 import FAQ from '../components/FAQ'
 import CTABand from '../components/CTABand'
 import Footer from '../components/Footer'
-import { BEATS, LAST_BEAT } from './timeline'
+import {
+  BEATS, LAST_BEAT,
+  WHEEL_STEP_PX, WHEEL_GESTURE_GAP_MS,
+  TOUCH_STEP_PX, FLICK_PX, FLICK_MS,
+  REENTRY_TOUCH_PX, REENTRY_WHEEL_PX,
+} from './timeline'
 import type { PostJourneyEls } from './JourneyCanvas'
 import '../v2/journey.css'
 
@@ -329,7 +338,8 @@ export default function JourneyV2() {
       }
       if (target === HANDOFF_BEAT && from < HANDOFF_BEAT) runRise()
       if (from >= HANDOFF_BEAT && target < HANDOFF_BEAT) resetRise()
-      const dur = target > from ? BEATS[target].dur : Math.max(0.6, BEATS[from].dur * 0.75)
+      const forward = target > from
+      const dur = forward ? BEATS[target].dur : Math.max(0.6, BEATS[from].dur * 0.75)
       gsap.to(progress, {
         current: BEATS[target].p,
         duration: dur,
@@ -341,6 +351,12 @@ export default function JourneyV2() {
           const q = queueRef.current
           queueRef.current = 0
           if (q) stepRef.current(q)
+          // auto-chain (forward only): the next beat plays itself — the
+          // ch4 filter cascade costs ONE swipe, not four. A queued gesture
+          // above already advanced/retreated and takes precedence.
+          else if (forward && beatRef.current < LAST_BEAT && BEATS[beatRef.current + 1].auto) {
+            stepRef.current(1)
+          }
         },
       })
     },
@@ -390,7 +406,7 @@ export default function JourneyV2() {
     const onWheel = (e: WheelEvent) => {
       const now = performance.now()
       // a real gap between events = a new gesture; inertia tails stay gated
-      if (now - lastWheelT > 180) {
+      if (now - lastWheelT > WHEEL_GESTURE_GAP_MS) {
         wheelArmed = true
         wheelAcc = 0
       }
@@ -400,12 +416,12 @@ export default function JourneyV2() {
         e.preventDefault()
         if (!wheelArmed) return
         wheelAcc += dy
-        if (Math.abs(wheelAcc) >= 26) {
+        if (Math.abs(wheelAcc) >= WHEEL_STEP_PX) {
           wheelArmed = false
           stepRef.current(wheelAcc > 0 ? 1 : -1)
           wheelAcc = 0
         }
-      } else if (window.scrollY <= 0 && dy < -8 && wheelArmed) {
+      } else if (window.scrollY <= 0 && dy < -REENTRY_WHEEL_PX && wheelArmed) {
         // unlocked, at the very top, gesturing up: back into the story
         e.preventDefault()
         wheelArmed = false
@@ -430,11 +446,11 @@ export default function JourneyV2() {
       if (lockedRef.current) {
         e.preventDefault() // the story owns the gesture (kills rubber-banding too)
         if (touch.fired) return
-        if (Math.abs(dy) >= 46) {
+        if (Math.abs(dy) >= TOUCH_STEP_PX) {
           touch.fired = true
           stepRef.current(dy > 0 ? 1 : -1)
         }
-      } else if (touch.topAtStart && window.scrollY <= 0 && dy < -36 && !touch.fired) {
+      } else if (touch.topAtStart && window.scrollY <= 0 && dy < -REENTRY_TOUCH_PX && !touch.fired) {
         e.preventDefault()
         touch.fired = true
         relock()
@@ -447,7 +463,7 @@ export default function JourneyV2() {
       if (!lockedRef.current || touch.fired) return
       const dy = touch.y0 - touch.lastY
       const dt = performance.now() - touch.t0
-      if (Math.abs(dy) >= 22 && dt < 260) {
+      if (Math.abs(dy) >= FLICK_PX && dt < FLICK_MS) {
         touch.fired = true
         stepRef.current(dy > 0 ? 1 : -1)
       }

@@ -322,3 +322,40 @@ tuning:
 Backlog items 3 (burst clip quality), 4 (ch5 swipe legibility) and 5
 (general ch4/ch5 polish) remain, and ch5 is explicitly awaiting its own
 rework pass.
+
+## 2026-12-19 — scroll-economy retune (owner's iPhone review: "too much
+## scrolling, feels tiring")
+
+The brief arrived in scroll-runway terms (Lenis multiplier, settle-snap)
+but the stepped rework had already removed Lenis and the runway — so the
+same complaint was fixed with the stepped architecture's own levers, all
+of them in `timeline.ts`:
+
+- **The story now costs 5 swipes, down from 9.** The four ch4 filter
+  beats are marked `auto: true`: ONE swipe brings the field in and the
+  Area → Budget → Open now → Your taste cascade plays itself through
+  (forward only — stepping back still peels one beat at a time, and a
+  back-gesture mid-cascade breaks the chain where it is). Every filter's
+  exit animation still plays in full, in order — the swipes were
+  compressed, not the beats.
+- **Tween time trimmed ~27%** (12.2s → 8.95s of story transitions), most
+  from the tunnel (2.4s → 1.5s — the single slowest-feeling stretch);
+  the collapse (1.3s) and the handoff (1.1s) keep proportionally more
+  room because they are the payoffs.
+- **Gesture gain raised**: touch step 46px → 34px, flick 22px/260ms →
+  16px/300ms, wheel 26px → 20px — a light thumb-flick always lands a
+  step. The re-entry thresholds at the unlocked top are deliberately
+  UNCHANGED (stiffer than forward, so a casual over-scroll at the top
+  never yanks the user back into the story).
+- All pacing constants — durations, `auto` flags, gesture thresholds —
+  live in `timeline.ts`; the handlers in JourneyV2 carry no literals.
+- The free-scrolling tail (demo → FAQ → join → waitlist → footer) is
+  untouched: ~4.0 viewport-heights of native scroll at 390×844.
+- Whole-journey cost on iPhone: **5 story swipes + ~3–4 tail flicks ≈
+  8–9 swipes total** (was ~9 + 4 ≈ 13, each story swipe also waiting on
+  longer tweens).
+- Verified in the browser at 390×844 and desktop: full 5-swipe walk,
+  auto-cascade resting at field=5, handoff, unlock, native tail scroll,
+  re-entry from the top, back-steps never reverse-chaining, mid-cascade
+  back-gesture breaking the chain, forward resuming it. `npm run build`
+  (tsc + vite + prerender) clean.
