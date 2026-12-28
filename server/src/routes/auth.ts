@@ -7,6 +7,13 @@ import type { User } from '@prisma/client'
 import prisma from '../lib/prisma'
 import passport, { googleEnabled } from '../lib/passport'
 import { signToken, requireAuth } from '../middleware/auth'
+import { clientKey } from '../lib/clientIp'
+import {
+  LOGIN_ACCOUNT_LIMIT,
+  LOGIN_IP_LIMIT,
+  SIGNUP_LIMIT,
+  tooManyRequests,
+} from '../lib/rateLimits'
 
 const router = Router()
 
@@ -54,6 +61,17 @@ router.post('/signup', async (req, res) => {
     })
     return
   }
+  // After validation, so a mistyped form never uses up a shared IP's allowance.
+  const ip = clientKey(req)
+  if (!SIGNUP_LIMIT.allow(ip)) {
+    tooManyRequests(
+      res,
+      SIGNUP_LIMIT.retryAfterSeconds(ip),
+      'Too many sign-ups from this network. Please try again a little later.',
+    )
+    return
+  }
+
   const { name, email, phoneNumber, password } = parsed.data
   const normalizedEmail = email.toLowerCase()
 
@@ -107,15 +125,45 @@ router.post('/signup', async (req, res) => {
 /* ------------------------------------------------------------------ */
 
 router.post('/login', (req, res, next) => {
+  const ip = clientKey(req)
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : ''
+  const account = `${ip}|${email}`
+
+  // Both slots are taken BEFORE the password check and handed back unless it
+  // fails. Counting afterwards would let a burst of parallel guesses all
+  // through before the first one was recorded.
+  for (const [limit, key] of [
+    [LOGIN_ACCOUNT_LIMIT, account],
+    [LOGIN_IP_LIMIT, ip],
+  ] as const) {
+    if (!limit.allow(key)) {
+      if (limit === LOGIN_IP_LIMIT) LOGIN_ACCOUNT_LIMIT.refund(account)
+      tooManyRequests(
+        res,
+        limit.retryAfterSeconds(key),
+        'Too many failed sign-in attempts. Please wait a few minutes and try again.',
+      )
+      return
+    }
+  }
+  const notAFailedGuess = () => {
+    LOGIN_ACCOUNT_LIMIT.refund(account)
+    LOGIN_IP_LIMIT.refund(ip)
+  }
+
   passport.authenticate(
     'local',
     { session: false },
     (err: unknown, user: User | false, info?: { message?: string }) => {
-      if (err) return next(err)
+      if (err) {
+        notAFailedGuess()
+        return next(err)
+      }
       if (!user) {
         res.status(401).json({ error: info?.message || 'Invalid credentials' })
         return
       }
+      notAFailedGuess()
       const token = signToken(user.id)
       res.json({ token, user: sanitize(user) })
     },

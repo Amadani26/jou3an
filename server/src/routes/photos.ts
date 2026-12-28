@@ -2,6 +2,8 @@ import { Router, type Response } from 'express'
 import { Readable } from 'node:stream'
 import { isValidPhotoName, photoMediaUrl } from '../services/googlePlaces'
 import { healPhotoName } from '../services/photoHeal'
+import { clientKey } from '../lib/clientIp'
+import { APP_PHOTO_LIMIT } from '../lib/rateLimits'
 import {
   PHOTO_PLACEHOLDER_CONTENT_TYPE,
   PHOTO_PLACEHOLDER_PNG,
@@ -57,6 +59,13 @@ router.get('/*photoRef', async (req, res) => {
   // it gets a plain 400 rather than a placeholder.
   if (!isValidPhotoName(photoName)) {
     res.status(400).json({ error: 'Invalid photo reference' })
+    return
+  }
+
+  // Over the limit is still an image: the placeholder, not a 429, for the same
+  // reason as every other failure on this route.
+  if (!APP_PHOTO_LIMIT.allow(clientKey(req))) {
+    servePlaceholder(res)
     return
   }
 

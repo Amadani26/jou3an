@@ -18,8 +18,9 @@ import publicRouter from './routes/public'
 const app = express()
 const PORT = Number(process.env.PORT) || 3001
 
-// Behind Railway's proxy: without this, req.ip is the proxy for everyone and
-// the public routes' per-IP rate limits would throttle all visitors as one.
+// Behind Railway's proxy: lets Express see the original HTTPS scheme, which the
+// `secure` session cookie needs. ⚠️ NOT how we identify callers — req.ip is
+// Railway's edge node here. Rate limits use lib/clientIp.ts.
 app.set('trust proxy', 1)
 
 // Security headers

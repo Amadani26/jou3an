@@ -4,6 +4,8 @@ import {
   PlacesConfigError,
   type AreaSuggestion,
 } from '../services/googlePlaces'
+import { clientKey } from '../lib/clientIp'
+import { AREA_SEARCH_DAILY_CAP, AREA_SEARCH_LIMIT, tooManyRequests } from '../lib/rateLimits'
 
 const router = Router()
 
@@ -59,6 +61,26 @@ router.get('/search-area', async (req, res) => {
   const cached = readCache(query)
   if (cached) {
     res.json({ results: cached, cached: true })
+    return
+  }
+
+  // Below the cache on purpose: only searches that cost money are counted.
+  const ip = clientKey(req)
+  if (!AREA_SEARCH_LIMIT.allow(ip)) {
+    tooManyRequests(
+      res,
+      AREA_SEARCH_LIMIT.retryAfterSeconds(ip),
+      'Too many searches just now. Try again in a few minutes — Nearby and Anywhere still work.',
+    )
+    return
+  }
+  if (!AREA_SEARCH_DAILY_CAP.take()) {
+    console.warn('[area-search] daily cap reached')
+    tooManyRequests(
+      res,
+      3600,
+      "Area search has reached today's limit. Nearby and Anywhere still work.",
+    )
     return
   }
 

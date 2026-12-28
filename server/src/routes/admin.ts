@@ -7,7 +7,7 @@ import { SERVEABLE_WHERE } from '../lib/venueType'
 
 const router = Router()
 
-// Every admin route requires a valid token AND the admin email.
+// Every admin route requires a valid token AND an account listed in ADMIN_USER_IDS.
 router.use(requireAuth, requireAdmin)
 
 const dailyInclude = { result1: true, result2: true, result3: true } as const

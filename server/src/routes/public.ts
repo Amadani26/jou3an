@@ -16,6 +16,7 @@ import {
   type PlacePhoto,
 } from '../services/googlePlaces'
 import { DailyCap, IpRateLimiter, dubaiDay } from '../lib/publicRate'
+import { clientKey } from '../lib/clientIp'
 
 /**
  * PUBLIC, READ-ONLY endpoints for the marketing site (jou3an.me).
@@ -55,7 +56,7 @@ const PHOTO_DAILY_CAP = new DailyCap(900)
 /** ~$7 per 1,000 media requests — the only billable call on these routes. */
 
 router.use((req, res, next) => {
-  if (!ROUTER_LIMIT.allow(req.ip ?? 'unknown')) {
+  if (!ROUTER_LIMIT.allow(clientKey(req))) {
     res.status(429).json({ error: 'Too many requests' })
     return
   }
@@ -267,8 +268,7 @@ router.get('/demo', async (req, res) => {
  * this route must never be usable to bill arbitrary place IDs.
  */
 router.get('/demo-photo/:placeId', async (req: Request, res: Response) => {
-  const ip = req.ip ?? 'unknown'
-  if (!PHOTO_LIMIT.allow(ip)) {
+  if (!PHOTO_LIMIT.allow(clientKey(req))) {
     res.status(429).json({ error: 'Too many requests' })
     return
   }

@@ -21,6 +21,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import AreaRow from './AreaRow'
 import { searchAreas, type AreaSuggestion } from '../lib/api'
+import { areaSearchMessage } from '../lib/areaSearch'
 import { useKeyboardHeight } from '../lib/useKeyboardHeight'
 
 const { height: SCREEN_H } = Dimensions.get('window')
@@ -64,7 +65,7 @@ export default function AreaSearchSheet({ visible, onClose, onPick }: Props) {
   const [query, setQuery] = useState('')
   const [suggestions, setSuggestions] = useState<AreaSuggestion[]>([])
   const [searching, setSearching] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
 
   const translateY = useSharedValue(SCREEN_H)
 
@@ -72,7 +73,7 @@ export default function AreaSearchSheet({ visible, onClose, onPick }: Props) {
     if (visible) {
       setQuery('')
       setSuggestions([])
-      setFailed(false)
+      setSearchError(null)
       translateY.value = SCREEN_H
       translateY.value = withSpring(0, SPRING)
     }
@@ -85,7 +86,7 @@ export default function AreaSearchSheet({ visible, onClose, onPick }: Props) {
     if (q.length < 2) {
       setSuggestions([])
       setSearching(false)
-      setFailed(false)
+      setSearchError(null)
       return
     }
 
@@ -96,12 +97,12 @@ export default function AreaSearchSheet({ visible, onClose, onPick }: Props) {
         const results = await searchAreas(q)
         if (!cancelled) {
           setSuggestions(results)
-          setFailed(false)
+          setSearchError(null)
         }
-      } catch {
+      } catch (err) {
         if (!cancelled) {
           setSuggestions([])
-          setFailed(true)
+          setSearchError(areaSearchMessage(err))
         }
       } finally {
         if (!cancelled) setSearching(false)
@@ -225,7 +226,7 @@ export default function AreaSearchSheet({ visible, onClose, onPick }: Props) {
             ))}
 
             {/* Empty input says nothing at all — a prompt under a prompt is noise. */}
-            {trimmed.length >= 2 && !searching && !failed && suggestions.length === 0 ? (
+            {trimmed.length >= 2 && !searching && !searchError && suggestions.length === 0 ? (
               <Text
                 style={{
                   fontFamily: 'DMSans_400Regular',
@@ -238,16 +239,16 @@ export default function AreaSearchSheet({ visible, onClose, onPick }: Props) {
               </Text>
             ) : null}
 
-            {failed ? (
+            {searchError ? (
               <Text
                 style={{
                   fontFamily: 'DMSans_400Regular',
                   fontSize: 13,
-                  color: '#504B47',
+                  color: '#8A847E',
                   paddingVertical: 18,
                 }}
               >
-                Couldn&apos;t search right now — try again.
+                {searchError}
               </Text>
             ) : null}
           </ScrollView>
