@@ -14,8 +14,8 @@ interface DailyCardProps {
   priceMax: number | null
   /** Google Places photo URL; falls back to the placeholder when absent. */
   imageUrl?: string
-  /** Google's 0–5 score. Absent on the static FALLBACK_PICKS, so the badge
-   *  simply isn't rendered there. */
+  /** Google's 0–5 score. Null when unknown, and the badge simply
+   *  isn't rendered. */
   googleRating?: number | null
   /** Review count behind that score; shown in brackets when present. */
   googleRatingCount?: number | null

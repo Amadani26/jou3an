@@ -1,6 +1,8 @@
 import axios from 'axios'
 import * as SecureStore from 'expo-secure-store'
 import { router } from 'expo-router'
+import { COULD_NOT_REACH } from './connection'
+import { parseCachedUser } from './session'
 
 // The ONE place the API origin is resolved. EXPO_PUBLIC_* vars are inlined at
 // BUILD time, so this must stay a static `process.env.X` member expression for
@@ -16,8 +18,17 @@ export const API_BASE_URL = (
 const baseURL = API_BASE_URL
 
 export const TOKEN_KEY = 'jou3an_token'
+const USER_KEY = 'jou3an_user'
 
-export const api = axios.create({ baseURL })
+/**
+ * ⚠️ axios waits forever by default, so a weak signal used to leave spinners (and
+ * the splash screen) up indefinitely. Our slowest normal answer is a few seconds.
+ */
+const TIMEOUT_MS = 15_000
+/** Shorter at launch, where the splash can be waiting on it. */
+const LAUNCH_TIMEOUT_MS = 8_000
+
+export const api = axios.create({ baseURL, timeout: TIMEOUT_MS })
 
 // Attach the JWT (from SecureStore) to every request.
 api.interceptors.request.use(async (config) => {
@@ -27,6 +38,13 @@ api.interceptors.request.use(async (config) => {
   }
   return config
 })
+
+let onSessionExpired: (() => void) | null = null
+
+/** AuthContext registers here, so the signed-in user goes when the token does. */
+export function setSessionExpiredHandler(handler: (() => void) | null) {
+  onSessionExpired = handler
+}
 
 // On 401, clear the stored token and bounce to login — silently.
 // Skips the auth endpoints themselves (a 401 there is just bad credentials,
@@ -38,10 +56,16 @@ api.interceptors.response.use(
     const url: string = error?.config?.url ?? ''
     if (status === 401 && !url.includes('/api/auth/')) {
       try {
-        await clearToken()
+        // A late answer to a previous login must not end the current one.
+        const token = await getToken()
+        if (token && error.config?.headers?.Authorization !== `Bearer ${token}`) {
+          return Promise.reject(error)
+        }
+        await clearSession()
       } catch {
         /* ignore */
       }
+      onSessionExpired?.()
       try {
         router.replace('/(auth)/login')
       } catch {
@@ -259,7 +283,6 @@ export interface AuthResponse {
 export async function authSignup(body: {
   name: string
   email: string
-  phoneNumber?: string
   password: string
 }): Promise<AuthResponse> {
   const { data } = await api.post<AuthResponse>('/api/auth/signup', body)
@@ -297,7 +320,7 @@ export function signupFailureOf(err: unknown): SignupFailure {
   if (!err.response) {
     return {
       kind: 'network',
-      message: "Couldn't reach Jou3an. Check your connection and try again.",
+      message: COULD_NOT_REACH,
     }
   }
 
@@ -331,7 +354,7 @@ export async function authLogin(body: {
 }
 
 export async function authMe(): Promise<User> {
-  const { data } = await api.get<User>('/api/auth/me')
+  const { data } = await api.get<User>('/api/auth/me', { timeout: LAUNCH_TIMEOUT_MS })
   return data
 }
 
@@ -805,7 +828,7 @@ export function orderUrl(r: { name: string; talabatUrl?: string | null }): strin
 }
 
 /* ------------------------------------------------------------------ */
-/* SecureStore token helpers                                           */
+/* SecureStore session helpers                                         */
 /* ------------------------------------------------------------------ */
 
 export async function saveToken(token: string) {
@@ -816,6 +839,19 @@ export async function getToken() {
   return SecureStore.getItemAsync(TOKEN_KEY)
 }
 
-export async function clearToken() {
+/**
+ * The signed-in user, kept beside the token so the app still knows who you are
+ * when it opens without a connection.
+ */
+export async function saveCachedUser(user: User) {
+  await SecureStore.setItemAsync(USER_KEY, JSON.stringify(user))
+}
+
+export async function getCachedUser(): Promise<User | null> {
+  return parseCachedUser(await SecureStore.getItemAsync(USER_KEY))
+}
+
+export async function clearSession() {
   await SecureStore.deleteItemAsync(TOKEN_KEY)
+  await SecureStore.deleteItemAsync(USER_KEY)
 }

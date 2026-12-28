@@ -15,14 +15,9 @@ import Animated, {
 } from 'react-native-reanimated'
 import RedButton from '../../components/RedButton'
 import DailyCard from '../../components/DailyCard'
+import LoadError from '../../components/LoadError'
 import { getDailyPicks, displayArea, photoUrls } from '../../lib/api'
-
-/** Shown when the daily picks fail to load — keeps the section populated, never crashes. */
-const FALLBACK_PICKS = [
-  { name: 'Reif Japanese Kushiyaki', cuisine: 'Japanese', area: 'Dar Wasl', priceMin: 45, priceMax: 90 },
-  { name: 'Allo Beirut', cuisine: 'Lebanese', area: 'JLT', priceMin: 35, priceMax: 70 },
-  { name: 'Pickl', cuisine: 'Smash Burgers', area: 'City Walk', priceMin: 40, priceMax: 65 },
-]
+import { dailyFailureMessage } from '../../lib/connection'
 
 /** The three-second explanation of the whole product. */
 const STEPS = [
@@ -161,7 +156,7 @@ export default function HomeScreen() {
   const router = useRouter()
   const insets = useSafeAreaInsets()
 
-  const { data: daily, isLoading } = useQuery({
+  const { data: daily, error, isFetching, refetch } = useQuery({
     queryKey: ['daily', 'today'],
     queryFn: getDailyPicks,
     retry: false,
@@ -308,20 +303,22 @@ export default function HomeScreen() {
             </Text>
           </View>
 
-          <Text
-            style={{
-              fontFamily: 'DMSans_800ExtraBold',
-              fontSize: 22,
-              color: '#F2EDE8',
-              letterSpacing: -0.8,
-              marginBottom: 16,
-            }}
-          >
-            {daily?.themeLabel ?? 'What Dubai is eating right now'}
-          </Text>
+          {daily ? (
+            <Text
+              style={{
+                fontFamily: 'DMSans_800ExtraBold',
+                fontSize: 22,
+                color: '#F2EDE8',
+                letterSpacing: -0.8,
+                marginBottom: 16,
+              }}
+            >
+              {daily.themeLabel}
+            </Text>
+          ) : null}
 
           <View style={{ gap: 12 }}>
-            {isLoading ? (
+            {isFetching && !picks.length ? (
               <>
                 <SkeletonCard />
                 <SkeletonCard />
@@ -344,24 +341,10 @@ export default function HomeScreen() {
                 />
               ))
             ) : (
-              // Fetch failed or returned nothing — fall back to static picks.
-              FALLBACK_PICKS.map((r, i) => (
-                <DailyCard
-                  key={r.name}
-                  rank={i + 1}
-                  name={r.name}
-                  cuisine={r.cuisine}
-                  area={r.area}
-                  priceMin={r.priceMin}
-                  priceMax={r.priceMax}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/results',
-                      params: { prompt: r.name, chips: '[]' },
-                    })
-                  }
-                />
-              ))
+              // ⚠️ Never stand-in restaurants: this section says "today's".
+              <View style={{ paddingVertical: 28 }}>
+                <LoadError message={dailyFailureMessage(error)} onRetry={() => void refetch()} />
+              </View>
             )}
           </View>
         </View>

@@ -23,8 +23,12 @@ export const LOGIN_IP_LIMIT = new IpRateLimiter(200, 15 * MINUTE)
 /** Well-formed signups, duplicates included: a 409 reveals an email is registered. */
 export const SIGNUP_LIMIT = new IpRateLimiter(60, 60 * MINUTE)
 
-/** Area searches that reach Google. Cached answers are free and never counted. */
-export const AREA_SEARCH_LIMIT = new IpRateLimiter(200, 10 * MINUTE)
+/**
+ * Area searches that reach Google. Cached answers are free and never counted.
+ * About 20 area picks an hour per IP, and low enough that one caller can't use
+ * up the day's total for everyone in minutes.
+ */
+export const AREA_SEARCH_LIMIT = new IpRateLimiter(60, 60 * MINUTE)
 /**
  * Ceiling on billed area searches across everyone, so no number of IPs can run
  * up the bill: at ~$32 per 1,000 this is ~$10 on the worst possible day. Resets

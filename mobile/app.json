@@ -25,7 +25,7 @@
     "android": {
       "package": "com.jou3an.app",
       "adaptiveIcon": {
-        "backgroundColor": "#E8272A",
+        "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
@@ -41,19 +41,27 @@
     "plugins": [
       "expo-router",
       "expo-font",
-      "expo-secure-store",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ],
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow Jou3an to use your location to find restaurants near you."
+          "locationWhenInUsePermission": "Allow Jou3an to use your location to find restaurants near you.",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false,
+          "motionUsagePermission": "Jou3an does not use motion or fitness data. A location library it includes requires this text."
         }
       ],
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#080808",
+          "backgroundColor": "#000000",
           "image": "./assets/splash-icon.png",
-          "imageWidth": 160
+          "imageWidth": 200
         }
       ]
     ],

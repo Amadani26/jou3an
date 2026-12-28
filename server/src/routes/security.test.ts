@@ -247,16 +247,28 @@ describe('signup limit', () => {
   })
 })
 
+describe('phone numbers from older app builds', () => {
+  it.each(['+971 50 000 0000', '', 12345])('are accepted at signup and never stored (%j)', async (phoneNumber) => {
+    db.user.create.mockImplementation(async ({ data }) => ({ id: 'new-user', ...data }))
+    const res = await call('POST', '/api/auth/signup', {
+      body: { name: 'New', email: 'new@example.com', phoneNumber, password: 'secret1' },
+    })
+    expect(res.status).toBe(201)
+    expect((await json(res)).token).toBeTruthy()
+    expect(db.user.create.mock.calls[0][0].data).not.toHaveProperty('phoneNumber')
+  })
+})
+
 describe('area search limit', () => {
   it('counts only searches that reach Google', async () => {
     google.searchAreas.mockResolvedValue([])
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 60; i++) {
       expect((await call('GET', `/api/places/search-area?q=place${i}`)).status).toBe(200)
     }
     expect((await call('GET', '/api/places/search-area?q=one-more')).status).toBe(429)
     expect((await call('GET', '/api/places/search-area?q=place0')).status).toBe(200)
     expect((await call('GET', '/api/places/search-area?q=one-more', { from: freshIp() })).status).toBe(200)
-    expect(google.searchAreas).toHaveBeenCalledTimes(201)
+    expect(google.searchAreas).toHaveBeenCalledTimes(61)
   })
 
   it('stops at 300 a day overall, says so, and leaves the rest of the app working', async () => {
@@ -304,6 +316,39 @@ describe('website endpoints', () => {
     for (let i = 0; i < 60; i++) expect((await hit(ip)).status).toBe(400)
     expect((await hit(ip)).status).toBe(429)
     expect((await hit(freshIp())).status).toBe(400)
+  })
+})
+
+describe('callers outside Dubai', () => {
+  const LONDON = { lat: 51.5, lng: -0.12 }
+  const MARINA = { lat: 25.08, lng: 55.14 }
+  beforeEach(() => {
+    resetIds()
+    db.restaurant.findMany.mockResolvedValue(catalogue())
+  })
+
+  it.each(['true', 'false'])('get 3 picks with no distances (ENGINE_V2=%s)', async (flag) => {
+    vi.stubEnv('ENGINE_V2', flag)
+    const query = async (coords: object) =>
+      json(await call('POST', '/api/decisions/query', { body: { prompt: 'Nearby', ...coords } }))
+
+    const far = await query(LONDON)
+    expect(far.results).toHaveLength(3)
+    expect(far.radiusTier).toBe('CITY')
+    for (const r of far.results) {
+      expect(r.distanceKm).toBeUndefined()
+      expect(r.reason ?? '').not.toMatch(/km/)
+    }
+    for (const r of (await query(MARINA)).results) expect(r.distanceKm).toBeLessThan(200)
+  })
+
+  it('get all of Dubai in Swipe instead of an empty deck', async () => {
+    const near = (c: typeof LONDON) => call('GET', `/api/restaurants/nearby?lat=${c.lat}&lng=${c.lng}&radius=5&limit=20`)
+    const far = await json(await near(LONDON))
+    const here = await json(await near(MARINA))
+    expect(far.length).toBeGreaterThan(here.length)
+    expect(far[0].distanceKm).toBeUndefined()
+    expect(here[0].distanceKm).toBeLessThanOrEqual(5)
   })
 })
 

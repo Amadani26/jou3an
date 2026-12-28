@@ -12,6 +12,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import RedButton from '../../components/RedButton'
 import GhostButton from '../../components/GhostButton'
+import LoadError from '../../components/LoadError'
 import RestaurantDetailSheet from '../../components/RestaurantDetailSheet'
 import { useAuth } from '../../contexts/AuthContext'
 import {
@@ -22,6 +23,7 @@ import {
   type HistoryItem,
 } from '../../lib/api'
 import { openCallFor, openDirectionsFor, openOrderFor } from '../../lib/actions'
+import { historyKey } from '../../lib/session'
 import { usePressed } from '../../lib/usePressed'
 
 const ACTION_META: Record<string, { label: string; color: string }> = {
@@ -208,12 +210,12 @@ function HistoryRow({
 
 export default function HistoryScreen() {
   const router = useRouter()
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, user } = useAuth()
   const [selected, setSelected] = useState<HistoryItem | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
 
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ['history'],
+  const { data, isLoading, isFetching, isError, refetch } = useQuery({
+    queryKey: historyKey(user?.id),
     queryFn: getDecisionHistory,
     enabled: isAuthenticated,
     retry: false,
@@ -277,13 +279,20 @@ export default function HistoryScreen() {
     >
       <Header />
 
-      {isLoading ? (
+      {isLoading || (isError && !data && isFetching) ? (
         <View>
           <SkeletonRow />
           <SkeletonRow />
           <SkeletonRow />
         </View>
-      ) : items.length === 0 || isError ? (
+      ) : isError && !data ? (
+        <View style={{ paddingTop: 60 }}>
+          <LoadError
+            message="Couldn't load your decisions. They're safe — check your connection and try again."
+            onRetry={() => void refetch()}
+          />
+        </View>
+      ) : items.length === 0 ? (
         <View style={{ alignItems: 'center', paddingHorizontal: 40, paddingTop: 60, gap: 16 }}>
           <Ionicons name="time-outline" size={48} color="#242424" />
           <Text

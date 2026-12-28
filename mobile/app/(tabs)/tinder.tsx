@@ -14,7 +14,6 @@ import { LinearGradient } from 'expo-linear-gradient'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Haptics from 'expo-haptics'
-import * as Location from 'expo-location'
 import { GestureDetector, Gesture } from 'react-native-gesture-handler'
 import Animated, {
   Easing,
@@ -35,6 +34,7 @@ import Animated, {
 import RedButton from '../../components/RedButton'
 import RestaurantDetailSheet from '../../components/RestaurantDetailSheet'
 import AreaSearchSheet from '../../components/AreaSearchSheet'
+import LoadError from '../../components/LoadError'
 import RatingBadge from '../../components/RatingBadge'
 import {
   getNearbyRestaurants,
@@ -47,6 +47,7 @@ import {
   type Restaurant,
 } from '../../lib/api'
 import { openCallFor, openDirectionsFor, openOrderFor } from '../../lib/actions'
+import { locate } from '../../lib/locate'
 import { getPlaceholderImage } from '../../lib/placeholderImages'
 import { usePressed } from '../../lib/usePressed'
 
@@ -732,6 +733,12 @@ export default function TinderScreen() {
   /* ---------------- Deck paging ---------------- */
   /** True once the server has no more rows for this filter — the loop's cue. */
   const [exhausted, setExhausted] = useState(false)
+  /**
+   * The last fetch failed. ⚠️ NOT the same as exhausted: calling a dropped
+   * connection "no more restaurants" showed an empty deck, or looped the cards
+   * while claiming "you've seen every restaurant".
+   */
+  const [loadFailed, setLoadFailed] = useState(false)
   /** One transient line over the card: widened radius, or "seen them all". */
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -797,17 +804,24 @@ export default function TinderScreen() {
    * city and say so. "An empty deck is never an acceptable answer" survives
    * exactly where the user has run out of ways to fix it themselves.
    *
+   * ⚠️ AND ONE FOR A PLACE JUST CHOSEN (`justChosen`). Tapping Nearby from
+   * Sharjah finds nothing at the default 5 km, a number that user never picked.
+   * We widen to the ceiling, MOVE THE SLIDER so it is not silent, and say so. A
+   * drag never passes the flag, so a radius the user set is still literal.
+   *
    * ⚠️ Swipe history and likes are NOT reset. `swipeLog` and `likedById` belong
    * to the session, not to a deck, so changing the radius keeps the Liked tray
    * and keeps feeding Suggest 3 — same contract as changing the location.
    */
-  const loadDeck = useCallback(async (loc: DeckLocation, radiusKm: number) => {
+  const loadDeck = useCallback(async (loc: DeckLocation, wantedKm: number, justChosen = false) => {
+    let radiusKm = wantedKm
     const token = ++loadToken.current
     setLoading(true)
     setNotice(null)
     setRestaurants([])
     setIndex(0)
     setExhausted(false)
+    setLoadFailed(false)
     fetchedCount.current = 0
     fetching.current = false
     loopAnnounced.current = false
@@ -825,6 +839,18 @@ export default function TinderScreen() {
         activeQuery.current = { coords: loc.coords, radiusKm }
         rows = await fetchPage(0)
         if (token !== loadToken.current) return
+
+        if (!rows.length && justChosen && radiusKm < RADIUS_MAX) {
+          radiusKm = RADIUS_MAX
+          activeQuery.current = { coords: loc.coords, radiusKm }
+          rows = await fetchPage(0)
+          if (token !== loadToken.current) return
+          if (rows.length) {
+            sessionRadiusKm = radiusKm
+            setRadiusKm(radiusKm)
+            message = `Nothing within ${wantedKm} km, so we widened it to ${radiusKm} km`
+          }
+        }
 
         // Only at the ceiling — below it, the user can widen for themselves and
         // the empty state tells them so.
@@ -848,8 +874,7 @@ export default function TinderScreen() {
       if (message) setNotice(message)
     } catch {
       if (token !== loadToken.current) return
-      setRestaurants([]) // graceful — empty deck, Suggest still works
-      setExhausted(true)
+      setLoadFailed(true)
     } finally {
       if (token === loadToken.current) setLoading(false)
     }
@@ -867,7 +892,7 @@ export default function TinderScreen() {
    * A short page means the pool is spent, which hands over to the loop below.
    */
   useEffect(() => {
-    if (loading || exhausted || fetching.current) return
+    if (loading || exhausted || loadFailed || fetching.current) return
     if (restaurants.length - index > REFILL_AT) return
 
     const token = loadToken.current
@@ -881,13 +906,13 @@ export default function TinderScreen() {
         if (rows.length < PAGE_SIZE) setExhausted(true)
       } catch {
         // Keep what we have; the loop below means the deck still never dies.
-        if (token === loadToken.current) setExhausted(true)
+        if (token === loadToken.current) setLoadFailed(true)
       } finally {
         fetching.current = false
       }
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restaurants.length, index, loading, exhausted])
+  }, [restaurants.length, index, loading, exhausted, loadFailed])
 
   /**
    * THE DECK NEVER DIES. Once the pool is spent, go round again — least
@@ -918,7 +943,7 @@ export default function TinderScreen() {
   /** Notices say their piece and get out of the way. */
   useEffect(() => {
     if (!notice) return
-    const timer = setTimeout(() => setNotice(null), 5000)
+    const timer = setTimeout(() => setNotice(null), 8000)
     return () => clearTimeout(timer)
   }, [notice])
 
@@ -928,7 +953,7 @@ export default function TinderScreen() {
     async (next: DeckLocation) => {
       sessionLocation = next
       setLocation(next)
-      await loadDeck(next, sessionRadiusKm)
+      await loadDeck(next, sessionRadiusKm, true)
     },
     [loadDeck],
   )
@@ -970,32 +995,19 @@ export default function TinderScreen() {
 
   const chooseNearby = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync()
-      if (status !== 'granted') {
-        // Denied permission is a fine answer — fall back rather than nag.
-        await applyLocation(ANYWHERE)
-        setNotice('Location is off — showing all of Dubai')
-        return
-      }
-      // Last known is instant; only pay for a fresh fix if there isn't one.
-      let pos = await Location.getLastKnownPositionAsync()
-      if (!pos) {
-        pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced })
-      }
-      if (!pos) {
-        await applyLocation(ANYWHERE)
-        setNotice("Couldn't get your location — showing all of Dubai")
-        return
-      }
-      await applyLocation({
-        mode: 'nearby',
-        coords: { lat: pos.coords.latitude, lng: pos.coords.longitude },
-        areaLabel: null,
-      })
-    } catch {
-      await applyLocation(ANYWHERE)
+    const found = await locate()
+    if (found.kind === 'here') {
+      await applyLocation({ mode: 'nearby', coords: found.coords, areaLabel: null })
+      return
     }
+    await applyLocation(ANYWHERE)
+    setNotice(
+      found.kind === 'outside'
+        ? "You're outside Dubai, and Jou3an only covers Dubai — showing the whole city. Pick an area to narrow it down."
+        : found.kind === 'denied'
+          ? 'Location is off — showing all of Dubai'
+          : "Couldn't get your location — showing all of Dubai",
+    )
   }
 
   const chooseArea = async (s: AreaSuggestion) => {
@@ -1282,7 +1294,16 @@ export default function TinderScreen() {
         {/* `!current` covers the gap between the last card of a page and the
             refill landing — without it the deck would render an undefined
             restaurant instead of waiting the half-second out. */}
-        {loading || (!current && !done) ? (
+        {!loading && loadFailed && !current ? (
+          <LoadError
+            message="Couldn't load restaurants. Check your connection and try again."
+            onRetry={() => {
+              // Mid-deck, clearing the flag re-runs the refill and keeps the place.
+              if (restaurants.length) setLoadFailed(false)
+              else void loadDeck(sessionLocation, sessionRadiusKm)
+            }}
+          />
+        ) : loading || (!current && !done) ? (
           <ActivityIndicator color="#E8272A" />
         ) : done ? (
           <View style={{ alignItems: 'center', gap: 10 }}>

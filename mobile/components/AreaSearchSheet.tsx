@@ -20,15 +20,12 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated'
 import AreaRow from './AreaRow'
-import { searchAreas, type AreaSuggestion } from '../lib/api'
-import { areaSearchMessage } from '../lib/areaSearch'
+import type { AreaSuggestion } from '../lib/api'
+import { useAreaSearch } from '../lib/useAreaSearch'
 import { useKeyboardHeight } from '../lib/useKeyboardHeight'
 
 const { height: SCREEN_H } = Dimensions.get('window')
 const SPRING = { damping: 20, stiffness: 200, mass: 0.6 }
-
-/** Long enough that typing doesn't bill a Text Search on every keystroke. */
-const DEBOUNCE_MS = 350
 
 /** Backdrop left visible above the sheet, so the way out stays obvious. */
 const TOP_GAP = 72
@@ -63,57 +60,17 @@ export default function AreaSearchSheet({ visible, onClose, onPick }: Props) {
    */
   const keyboard = useKeyboardHeight()
   const [query, setQuery] = useState('')
-  const [suggestions, setSuggestions] = useState<AreaSuggestion[]>([])
-  const [searching, setSearching] = useState(false)
-  const [searchError, setSearchError] = useState<string | null>(null)
+  const { suggestions, searching, error, noMatches } = useAreaSearch(query)
 
   const translateY = useSharedValue(SCREEN_H)
 
   useEffect(() => {
     if (visible) {
       setQuery('')
-      setSuggestions([])
-      setSearchError(null)
       translateY.value = SCREEN_H
       translateY.value = withSpring(0, SPRING)
     }
   }, [visible, translateY])
-
-  // Debounced search. The `cancelled` flag drops responses from superseded
-  // keystrokes, so a slow early request can never overwrite a newer result.
-  useEffect(() => {
-    const q = query.trim()
-    if (q.length < 2) {
-      setSuggestions([])
-      setSearching(false)
-      setSearchError(null)
-      return
-    }
-
-    let cancelled = false
-    setSearching(true)
-    const timer = setTimeout(async () => {
-      try {
-        const results = await searchAreas(q)
-        if (!cancelled) {
-          setSuggestions(results)
-          setSearchError(null)
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setSuggestions([])
-          setSearchError(areaSearchMessage(err))
-        }
-      } finally {
-        if (!cancelled) setSearching(false)
-      }
-    }, DEBOUNCE_MS)
-
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [query])
 
   const dismiss = () => {
     // Put the keyboard away first — it outlives the Modal otherwise and the
@@ -126,8 +83,6 @@ export default function AreaSearchSheet({ visible, onClose, onPick }: Props) {
   const sheetStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],
   }))
-
-  const trimmed = query.trim()
 
   // Never taller than the space the keyboard leaves, and never more than 70%
   // of the screen when it is down. TOP_GAP keeps the backdrop visible so it is
@@ -226,7 +181,7 @@ export default function AreaSearchSheet({ visible, onClose, onPick }: Props) {
             ))}
 
             {/* Empty input says nothing at all — a prompt under a prompt is noise. */}
-            {trimmed.length >= 2 && !searching && !searchError && suggestions.length === 0 ? (
+            {noMatches ? (
               <Text
                 style={{
                   fontFamily: 'DMSans_400Regular',
@@ -239,7 +194,7 @@ export default function AreaSearchSheet({ visible, onClose, onPick }: Props) {
               </Text>
             ) : null}
 
-            {searchError ? (
+            {error ? (
               <Text
                 style={{
                   fontFamily: 'DMSans_400Regular',
@@ -248,7 +203,7 @@ export default function AreaSearchSheet({ visible, onClose, onPick }: Props) {
                   paddingVertical: 18,
                 }}
               >
-                {searchError}
+                {error}
               </Text>
             ) : null}
           </ScrollView>

@@ -1,14 +1,12 @@
 import { useState } from 'react'
-import { View, Text, TextInput, Pressable, Linking } from 'react-native'
+import { View, Text, TextInput, Pressable } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter, Link } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import RedButton from '../../components/RedButton'
 import Wordmark from '../../components/Wordmark'
 import { useAuth } from '../../contexts/AuthContext'
-import { usePressed } from '../../lib/usePressed'
-import { API_BASE_URL } from '../../lib/api'
-
+import { loginFailureMessage } from '../../lib/connection'
 
 export default function LoginScreen() {
   const insets = useSafeAreaInsets()
@@ -18,7 +16,6 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const googlePress = usePressed()
 
   const onSubmit = async () => {
     setError(null)
@@ -26,17 +23,11 @@ export default function LoginScreen() {
     try {
       await login(email, password)
       router.replace('/(tabs)')
-    } catch {
-      setError('Unable to sign in. Check your credentials.')
+    } catch (err) {
+      setError(loginFailureMessage(err))
     } finally {
       setLoading(false)
     }
-  }
-
-  const onGoogle = () => {
-    Linking.openURL(`${API_BASE_URL}/api/auth/google`).catch(() => {
-      setError('Google sign-in is unavailable right now.')
-    })
   }
 
   // Leave auth without completing it — always go straight back to the app.
@@ -165,67 +156,6 @@ export default function LoginScreen() {
           {error}
         </Text>
       ) : null}
-
-      {/* Divider */}
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          marginVertical: 20,
-        }}
-      >
-        <View style={{ flex: 1, height: 1, backgroundColor: '#242424' }} />
-        <Text
-          style={{
-            fontFamily: 'DMSans_400Regular',
-            fontSize: 12,
-            color: '#504B47',
-            marginHorizontal: 12,
-          }}
-        >
-          or
-        </Text>
-        <View style={{ flex: 1, height: 1, backgroundColor: '#242424' }} />
-      </View>
-
-      {/* Google button */}
-      <Pressable
-        onPress={onGoogle}
-        {...googlePress.pressHandlers}
-        // Plain style, NOT ({ pressed }) => [...] — see lib/usePressed.
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 8,
-          backgroundColor: '#141414',
-          borderWidth: 1,
-          borderColor: '#242424',
-          borderRadius: 100,
-          paddingVertical: 14,
-          opacity: googlePress.pressed ? 0.75 : 1,
-        }}
-      >
-        <Text
-          style={{
-            fontFamily: 'DMSans_800ExtraBold',
-            fontWeight: '800',
-            fontSize: 16,
-            color: '#E8272A',
-          }}
-        >
-          G
-        </Text>
-        <Text
-          style={{
-            fontFamily: 'DMSans_600SemiBold',
-            fontSize: 15,
-            color: '#F2EDE8',
-          }}
-        >
-          Continue with Google
-        </Text>
-      </Pressable>
 
       {/* Bottom link */}
       <View

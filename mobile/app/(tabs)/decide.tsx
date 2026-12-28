@@ -11,7 +11,6 @@ import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Haptics from 'expo-haptics'
-import * as Location from 'expo-location'
 import Animated, {
   FadeIn,
   FadeInDown,
@@ -21,8 +20,9 @@ import Animated, {
   SlideInRight,
 } from 'react-native-reanimated'
 import RedButton from '../../components/RedButton'
-import { searchAreas, updatePreferences, type AreaSuggestion } from '../../lib/api'
-import { areaSearchMessage } from '../../lib/areaSearch'
+import { updatePreferences, type AreaSuggestion } from '../../lib/api'
+import { locate } from '../../lib/locate'
+import { useAreaSearch } from '../../lib/useAreaSearch'
 import AreaRow from '../../components/AreaRow'
 import BudgetSheet from '../../components/BudgetSheet'
 import CuisineTile from '../../components/CuisineTile'
@@ -263,44 +263,10 @@ export default function DecideScreen() {
   // "Pick an area" — inline search that replaces the three location cards.
   const [areaMode, setAreaMode] = useState(false)
   const [query, setQuery] = useState('')
-  const [suggestions, setSuggestions] = useState<AreaSuggestion[]>([])
-  const [searching, setSearching] = useState(false)
-  const [searchError, setSearchError] = useState<string | null>(null)
+  const { suggestions, searching, error: searchError, noMatches } = useAreaSearch(query)
 
-  // Debounced search. The `cancelled` flag drops responses from superseded
-  // keystrokes so a slow early request can't overwrite a newer result.
-  useEffect(() => {
-    const q = query.trim()
-    if (!areaMode || q.length < 2) {
-      setSuggestions([])
-      setSearching(false)
-      setSearchError(null)
-      return
-    }
-
-    let cancelled = false
-    setSearching(true)
-    setSearchError(null)
-
-    const id = setTimeout(async () => {
-      try {
-        const results = await searchAreas(q)
-        if (!cancelled) setSuggestions(results)
-      } catch (err) {
-        if (!cancelled) {
-          setSuggestions([])
-          setSearchError(areaSearchMessage(err))
-        }
-      } finally {
-        if (!cancelled) setSearching(false)
-      }
-    }, 350)
-
-    return () => {
-      cancelled = true
-      clearTimeout(id)
-    }
-  }, [query, areaMode])
+  /** "Nearby" was tapped from somewhere we have no restaurants. */
+  const [outside, setOutside] = useState(false)
 
   const openAreaSearch = () => {
     tap()
@@ -310,8 +276,6 @@ export default function DecideScreen() {
   const closeAreaSearch = () => {
     setAreaMode(false)
     setQuery('')
-    setSuggestions([])
-    setSearchError(null)
   }
 
   // Picking an area behaves exactly like "Nearby" downstream: its coordinates
@@ -319,6 +283,7 @@ export default function DecideScreen() {
   const chooseArea = (s: AreaSuggestion) => {
     setCoords({ lat: s.lat, lng: s.lng })
     setLocationChoice(`Near ${s.name}`)
+    setOutside(false)
     closeAreaSearch()
     goNext()
   }
@@ -385,39 +350,18 @@ export default function DecideScreen() {
   // get sent with the decision query; any failure degrades silently to a
   // city-wide search rather than blocking the flow.
   const chooseLocation = async (choice: LocationChoice) => {
-    if (choice === 'Nearby') {
-      try {
-        const { status } = await Location.requestForegroundPermissionsAsync()
-        if (status !== 'granted') {
-          setCoords(null)
-          setLocationChoice('Anywhere in Dubai')
-          goNext()
-          return
-        }
-
-        // Last known is instant; only pay for a fresh fix if there isn't one.
-        let pos = await Location.getLastKnownPositionAsync()
-        if (!pos) {
-          pos = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Balanced,
-          })
-        }
-
-        if (pos) {
-          setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude })
-          setLocationChoice('Nearby')
-        } else {
-          setCoords(null)
-          setLocationChoice('Anywhere in Dubai')
-        }
-      } catch {
-        setCoords(null)
-        setLocationChoice('Anywhere in Dubai')
-      }
-    } else {
+    setOutside(false)
+    const found = choice === 'Nearby' ? await locate() : null
+    if (found?.kind === 'outside') {
+      // Stay on this step: an answer full of places a flight away is no answer.
       setCoords(null)
-      setLocationChoice('Anywhere in Dubai')
+      setLocationChoice(null)
+      setOutside(true)
+      return
     }
+    const here = found?.kind === 'here' ? found.coords : null
+    setCoords(here)
+    setLocationChoice(here ? 'Nearby' : 'Anywhere in Dubai')
     goNext()
   }
 
@@ -609,20 +553,65 @@ export default function DecideScreen() {
                     </Animated.View>
                   ) : searchError ? (
                     <Text style={[emptyStateStyle, { color: '#8A847E' }]}>{searchError}</Text>
-                  ) : query.trim().length >= 2 && !searching ? (
+                  ) : noMatches ? (
                     <Text style={emptyStateStyle}>No places found in Dubai.</Text>
                   ) : null}
                 </ScrollView>
               </Animated.View>
             ) : (
               <View style={{ gap: 12 }}>
-                <BigCard
-                  icon="location-outline"
-                  title="Nearby"
-                  subtitle="Uses your location · within 5km"
-                  selected={locationChoice === 'Nearby'}
-                  onPress={() => chooseLocation('Nearby')}
-                />
+                {/* Takes Nearby's place, so the two choices that work stay on screen. */}
+                {outside ? (
+                  <Animated.View
+                    entering={FadeInDown.duration(220)}
+                    accessibilityRole="alert"
+                    style={{
+                      backgroundColor: '#1a0d0d',
+                      borderWidth: 1,
+                      borderColor: 'rgba(230,57,70,0.35)',
+                      borderRadius: 16,
+                      padding: 16,
+                      gap: 4,
+                    }}
+                  >
+                    <Text style={{ fontFamily: 'DMSans_700Bold', fontSize: 15, color: '#F2EDE8' }}>
+                      You&apos;re outside Dubai
+                    </Text>
+                    <Text
+                      style={{
+                        fontFamily: 'DMSans_400Regular',
+                        fontSize: 13,
+                        lineHeight: 19,
+                        color: '#8A847E',
+                      }}
+                    >
+                      Jou3an only covers Dubai. Pick an area to see what&apos;s good there, or
+                      search the whole city.
+                    </Text>
+                    <Text
+                      onPress={() => chooseLocation('Nearby')}
+                      suppressHighlighting
+                      accessibilityRole="button"
+                      style={{
+                        fontFamily: 'DMSans_600SemiBold',
+                        fontSize: 13,
+                        color: '#F2EDE8',
+                        textDecorationLine: 'underline',
+                        paddingTop: 8,
+                      }}
+                    >
+                      Try my location again
+                    </Text>
+                  </Animated.View>
+                ) : (
+                  <BigCard
+                    icon="location-outline"
+                    title="Nearby"
+                    subtitle="Uses your location · within 5km"
+                    selected={locationChoice === 'Nearby'}
+                    onPress={() => chooseLocation('Nearby')}
+                  />
+                )}
                 <BigCard
                   icon="map-outline"
                   title="Anywhere in Dubai"
