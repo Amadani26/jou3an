@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { View, Text, Pressable, ScrollView, Switch, Alert } from 'react-native'
+import { View, Text, Pressable, ScrollView, Alert } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -23,6 +23,7 @@ import {
   type BudgetChoice,
 } from '../../lib/budget'
 import { PRIVACY_URL, TERMS_URL, openLegal } from '../../lib/legal'
+import { historyKey } from '../../lib/session'
 import { usePressed } from '../../lib/usePressed'
 import { OPTION_HIGHLIGHT_MS } from '../../components/OptionSelector'
 
@@ -235,7 +236,6 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const { isAuthenticated, user, logout, applyUser } = useAuth()
-  const [notifications, setNotifications] = useState(true)
 
   /* --- Live preference editing -----------------------------------
    *
@@ -285,16 +285,17 @@ export default function ProfileScreen() {
 
   // Stats are derived from the signed-in user's decision history.
   const { data: history } = useQuery({
-    queryKey: ['decision-history'],
+    queryKey: historyKey(user?.id),
     queryFn: getDecisionHistory,
     enabled: isAuthenticated,
     retry: false,
   })
 
-  const decisionsMade = history?.length ?? 0
+  // A dash, not a zero, when it hasn't loaded: zero would be a claim.
+  const decisionsMade = history?.length ?? '—'
   const restaurantsTried = history
     ? new Set(history.map((h) => h.restaurantId)).size
-    : 0
+    : '—'
   const favouriteCuisine = (() => {
     if (!history || history.length === 0) return '—'
     const counts = new Map<string, number>()
@@ -460,28 +461,6 @@ export default function ProfileScreen() {
 
       {/* Account */}
       <SectionCard title="Account">
-        <Row label="Edit profile" onPress={() => router.push('/onboarding')} />
-        <Row
-          label="Change password"
-          onPress={() =>
-            Alert.alert('Change password', 'Password changes are coming soon.')
-          }
-        />
-        <Row
-          label="Upgrade to Pro"
-          onPress={() => router.push('/pro')}
-        />
-        <Row
-          label="Notifications"
-          right={
-            <Switch
-              value={notifications}
-              onValueChange={setNotifications}
-              trackColor={{ false: '#242424', true: '#E8272A' }}
-              thumbColor="#F2EDE8"
-            />
-          }
-        />
         {/* Both open the website — one copy of each document, correctable
             without an App Store review. See lib/legal. */}
         <Row label="Privacy Policy" onPress={() => openLegal(PRIVACY_URL)} />

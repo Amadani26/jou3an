@@ -6,6 +6,8 @@
  * /api/photos proxy, which attaches the key server-side.
  */
 
+import { DUBAI_BOUNDS } from '../lib/geo'
+
 const PLACES_BASE = 'https://places.googleapis.com/v1'
 
 /** Photo resource name, e.g. "places/ChIJ.../photos/AelY_Cs...". */
@@ -144,15 +146,6 @@ export async function searchPlace(textQuery: string): Promise<PlaceDetails | nul
     },
   )
   return data.places?.[0] ?? null
-}
-
-/**
- * Dubai bounding box, used to RESTRICT area search so the picker can never
- * return a place outside the city Jou3an covers.
- */
-const DUBAI_BOUNDS = {
-  low: { latitude: 24.75, longitude: 54.85 },
-  high: { latitude: 25.4, longitude: 55.65 },
 }
 
 export interface AreaSuggestion {

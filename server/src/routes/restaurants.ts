@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import prisma from '../lib/prisma'
 import { withPhotoUrls, withPhotoUrlsAll } from '../lib/photos'
-import { withinRadius } from '../lib/geo'
+import { isInDubai, withinRadius } from '../lib/geo'
 import { SERVEABLE_WHERE } from '../lib/venueType'
 import { seededShuffle } from '../services/engine/rng'
 
@@ -85,7 +85,8 @@ router.get('/nearby', async (req, res) => {
 
   const lat = Number(req.query.lat)
   const lng = Number(req.query.lng)
-  const hasOrigin = Number.isFinite(lat) && Number.isFinite(lng)
+  // Outside Dubai counts as no position: all of Dubai, rather than an empty deck.
+  const hasOrigin = Number.isFinite(lat) && Number.isFinite(lng) && isInDubai({ lat, lng })
 
   let pool = restaurants
   if (hasOrigin) {

@@ -17,6 +17,7 @@ import { toEngineContext } from '../services/engine/request'
 import {
   distanceKm as kmBetween,
   hasCoords,
+  isInDubai,
   roundKm,
   withinRadius,
   type Coords,
@@ -122,8 +123,11 @@ router.post('/query', optionalAuth, async (req, res) => {
   // person's history; one sent now is ignored. No token = a guest decision.
   const validUserId: string | null = req.userId ?? null
 
+  // Outside Dubai counts as "Anywhere in Dubai" — see isInDubai.
   const origin: Coords | null =
-    typeof lat === 'number' && typeof lng === 'number' ? { lat, lng } : null
+    typeof lat === 'number' && typeof lng === 'number' && isInDubai({ lat, lng })
+      ? { lat, lng }
+      : null
 
   // Distance is attached whenever we know where the user is, even on the
   // city-wide fallback — it's useful context either way. Computed over ALL
@@ -180,7 +184,7 @@ router.post('/query', optionalAuth, async (req, res) => {
       // filter, so taste now ranks only WITHIN what the user asked for.
       taste: profileVector,
       context: toEngineContext(
-        { format, vibe, lat, lng, refreshNonce, cuisines, budget, excludeIds },
+        { format, vibe, lat: origin?.lat, lng: origin?.lng, refreshNonce, cuisines, budget, excludeIds },
         prefs,
         new Date(),
       ),

@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useQuery } from '@tanstack/react-query'
+import LoadError from '../../components/LoadError'
 import RedButton from '../../components/RedButton'
 import {
   aedRange,
@@ -14,6 +15,7 @@ import {
   type Restaurant,
 } from '../../lib/api'
 import { openCallFor, openDirectionsFor, openOrderFor } from '../../lib/actions'
+import { statusOf } from '../../lib/connection'
 import { usePressed } from '../../lib/usePressed'
 
 type IconName = ComponentProps<typeof Ionicons>['name']
@@ -87,7 +89,7 @@ export default function RestaurantScreen() {
   const insets = useSafeAreaInsets()
   const { id } = useLocalSearchParams<{ id: string }>()
 
-  const { data: r, isLoading, isError } = useQuery({
+  const { data: r, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ['restaurant', id],
     queryFn: () => getRestaurant(id as string),
     enabled: Boolean(id),
@@ -121,11 +123,18 @@ export default function RestaurantScreen() {
         </Pressable>
       </View>
 
-      {isLoading ? (
+      {isLoading || (!r && isFetching) ? (
         <View style={{ paddingTop: 80 }}>
           <ActivityIndicator color="#E8272A" />
         </View>
-      ) : isError || !r ? (
+      ) : !r && error && statusOf(error) !== 404 ? (
+        <View style={{ paddingTop: 60 }}>
+          <LoadError
+            message="Couldn't load this restaurant. Check your connection and try again."
+            onRetry={() => void refetch()}
+          />
+        </View>
+      ) : !r ? (
         <View style={{ alignItems: 'center', paddingTop: 60, paddingHorizontal: 40, gap: 12 }}>
           <Ionicons name="alert-circle-outline" size={40} color="#242424" />
           <Text style={{ fontFamily: 'DMSans_400Regular', fontSize: 14, color: '#504B47' }}>

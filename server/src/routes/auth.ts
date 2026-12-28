@@ -29,10 +29,12 @@ function sanitize(user: User) {
 /* Signup                                                              */
 /* ------------------------------------------------------------------ */
 
+// ⚠️ Older app builds still send `phoneNumber`. It is not listed here, so zod
+// drops it: the signup succeeds and the number is never stored, which is what
+// the privacy policy promises.
 const signupSchema = z.object({
   name: z.string().min(1, 'Name is required'),
   email: z.string().email('Valid email required'),
-  phoneNumber: z.string().trim().min(1).optional(),
   password: z.string().min(6, 'Password must be at least 6 characters'),
 })
 
@@ -72,7 +74,7 @@ router.post('/signup', async (req, res) => {
     return
   }
 
-  const { name, email, phoneNumber, password } = parsed.data
+  const { name, email, password } = parsed.data
   const normalizedEmail = email.toLowerCase()
 
   const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } })
@@ -92,7 +94,6 @@ router.post('/signup', async (req, res) => {
       data: {
         name,
         email: normalizedEmail,
-        phoneNumber: phoneNumber ?? null,
         passwordHash,
         cuisinePreferences: [],
         dietary: [],

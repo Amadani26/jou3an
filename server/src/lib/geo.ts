@@ -7,6 +7,33 @@ export interface Coords {
   lng: number
 }
 
+/** The city and its desert. Also what area searches are restricted to. */
+export const DUBAI_BOUNDS = {
+  low: { latitude: 24.75, longitude: 54.85 },
+  high: { latitude: 25.4, longitude: 55.65 },
+}
+/** Dubai's mountain exclave, well outside the main box. */
+const HATTA_BOUNDS = {
+  low: { latitude: 24.7, longitude: 56.0 },
+  high: { latitude: 24.9, longitude: 56.2 },
+}
+
+/**
+ * Somewhere "nearby" means something. MIRRORED by mobile/lib/dubai.ts.
+ *
+ * Callers treat a position outside this as no position at all. Measuring from
+ * London gives every restaurant a true, useless distance of 5,500 km. Kept on
+ * the server too because app builds already on phones send those coordinates.
+ */
+export const isInDubai = ({ lat, lng }: Coords): boolean =>
+  [DUBAI_BOUNDS, HATTA_BOUNDS].some(
+    ({ low, high }) =>
+      lat >= low.latitude &&
+      lat <= high.latitude &&
+      lng >= low.longitude &&
+      lng <= high.longitude,
+  )
+
 const toRad = (deg: number) => (deg * Math.PI) / 180
 
 /** Haversine distance in kilometres between two points. */

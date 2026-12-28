@@ -32,16 +32,13 @@ export default function Privacy() {
       <h3>If you create an account</h3>
       <ul>
         <li>
-          <strong>Your name, email address and phone number</strong>, as you
-          enter them at signup.
+          <strong>Your name and email address</strong>, as you enter them at
+          signup. Earlier versions of the app also ask for a phone number. We no
+          longer store it, and the numbers given to us before are being deleted.
         </li>
         <li>
           <strong>Your password, stored only as a bcrypt hash.</strong> We never
           store it in a readable form and we cannot recover it for you.
-        </li>
-        <li>
-          If you sign in with Google, the Google account identifier we receive,
-          instead of a password.
         </li>
         <li>
           <strong>Your taste preferences</strong>: cuisines you said you&apos;d
@@ -127,8 +124,9 @@ export default function Privacy() {
 
       <h3>On your device</h3>
       <p>
-        The app stores your login token in the operating system&apos;s secure
-        storage (Keychain on iOS). Your current swipe session and liked list
+        The app stores your login token and a copy of your account details in
+        the operating system&apos;s secure storage (Keychain on iOS), so you stay
+        signed in without a connection. Both are removed when you log out. Your current swipe session and liked list
         live in memory only and are gone when you close the app. The website
         stores no cookies for tracking; it keeps a service-worker cache so it
         loads quickly and one short-lived flag used to recover from a bad
