@@ -22,6 +22,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import RedButton from '../../components/RedButton'
 import { searchAreas, updatePreferences, type AreaSuggestion } from '../../lib/api'
+import { areaSearchMessage } from '../../lib/areaSearch'
 import AreaRow from '../../components/AreaRow'
 import BudgetSheet from '../../components/BudgetSheet'
 import CuisineTile from '../../components/CuisineTile'
@@ -264,7 +265,7 @@ export default function DecideScreen() {
   const [query, setQuery] = useState('')
   const [suggestions, setSuggestions] = useState<AreaSuggestion[]>([])
   const [searching, setSearching] = useState(false)
-  const [searchFailed, setSearchFailed] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
 
   // Debounced search. The `cancelled` flag drops responses from superseded
   // keystrokes so a slow early request can't overwrite a newer result.
@@ -273,22 +274,22 @@ export default function DecideScreen() {
     if (!areaMode || q.length < 2) {
       setSuggestions([])
       setSearching(false)
-      setSearchFailed(false)
+      setSearchError(null)
       return
     }
 
     let cancelled = false
     setSearching(true)
-    setSearchFailed(false)
+    setSearchError(null)
 
     const id = setTimeout(async () => {
       try {
         const results = await searchAreas(q)
         if (!cancelled) setSuggestions(results)
-      } catch {
+      } catch (err) {
         if (!cancelled) {
           setSuggestions([])
-          setSearchFailed(true)
+          setSearchError(areaSearchMessage(err))
         }
       } finally {
         if (!cancelled) setSearching(false)
@@ -310,7 +311,7 @@ export default function DecideScreen() {
     setAreaMode(false)
     setQuery('')
     setSuggestions([])
-    setSearchFailed(false)
+    setSearchError(null)
   }
 
   // Picking an area behaves exactly like "Nearby" downstream: its coordinates
@@ -606,10 +607,8 @@ export default function DecideScreen() {
                         />
                       ))}
                     </Animated.View>
-                  ) : searchFailed ? (
-                    <Text style={emptyStateStyle}>
-                      Couldn&apos;t search just now — check your connection and try again.
-                    </Text>
+                  ) : searchError ? (
+                    <Text style={[emptyStateStyle, { color: '#8A847E' }]}>{searchError}</Text>
                   ) : query.trim().length >= 2 && !searching ? (
                     <Text style={emptyStateStyle}>No places found in Dubai.</Text>
                   ) : null}

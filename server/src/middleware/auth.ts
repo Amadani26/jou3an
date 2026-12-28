@@ -55,17 +55,26 @@ export async function requireAuth(
 }
 
 /**
- * Requires the authenticated user to be the configured admin.
- * Must run after `requireAuth` (relies on `req.user`).
+ * Requires the authenticated user to be a configured admin.
+ * Must run after `requireAuth` (relies on `req.userId`).
+ *
+ * ⚠️ By account ID, never by email. Signup does not verify addresses, so an
+ * email-based check hands admin to whoever registers that address first. The
+ * database generates IDs, so nobody can sign up as one.
+ *
+ * ADMIN_USER_IDS is comma-separated and read per request. Unset or empty means
+ * there is no admin and every admin route answers 403.
  */
 export function requireAdmin(
   req: Request,
   res: Response,
   next: NextFunction,
 ): void {
-  const adminEmail = process.env.ADMIN_EMAIL
-  const email = req.user?.email
-  if (!adminEmail || !email || email.toLowerCase() !== adminEmail.toLowerCase()) {
+  const adminIds = (process.env.ADMIN_USER_IDS ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean)
+  if (!req.userId || !adminIds.includes(req.userId)) {
     res.status(403).json({ error: 'Admin access required' })
     return
   }

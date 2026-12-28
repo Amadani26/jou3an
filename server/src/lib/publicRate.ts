@@ -1,5 +1,6 @@
 /**
- * Rate protection for the PUBLIC marketing endpoints (src/routes/public.ts).
+ * Rate-limit primitives, first written for the PUBLIC marketing endpoints
+ * (src/routes/public.ts). The app's own limits live in lib/rateLimits.ts.
  *
  * In-memory on purpose: Railway runs one instance, the counters are a cost
  * valve rather than a security boundary (the hard backstop is the Google
@@ -32,6 +33,21 @@ export class IpRateLimiter {
       }
     }
     return true
+  }
+
+  /** Hand back the newest hit — for limits that only count FAILED attempts. */
+  refund(ip: string): void {
+    const list = this.hits.get(ip)
+    if (!list?.length) return
+    list.pop()
+    if (!list.length) this.hits.delete(ip)
+  }
+
+  /** Seconds until this key's oldest hit leaves the window; at least 1. */
+  retryAfterSeconds(ip: string, now = Date.now()): number {
+    const oldest = this.hits.get(ip)?.[0]
+    if (oldest === undefined) return 1
+    return Math.max(1, Math.ceil((oldest + this.windowMs - now) / 1000))
   }
 }
 

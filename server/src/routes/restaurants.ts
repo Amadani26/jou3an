@@ -9,7 +9,10 @@ const router = Router()
 
 const DEFAULT_RADIUS_KM = 5
 
-/** Hard ceiling on a page, so a bad `limit` can't ask for the whole catalogue. */
+/**
+ * Hard ceiling on a page, and the page size when `limit` is missing or invalid,
+ * so no single request returns the whole catalogue. Callers page with `offset`.
+ */
 const MAX_LIMIT = 100
 
 /**
@@ -36,12 +39,12 @@ function parseExclude(raw: unknown): Set<string> {
  * GET /api/restaurants/nearby?lat=&lng=&radius=
  *
  * With coordinates: servable restaurants within `radius` km (default 5), each
- * carrying `distanceKm`, nearest first. Without coordinates: all servable,
+ * carrying `distanceKm`, nearest first. Without coordinates: any servable row,
  * ordered by id so paging is stable. `radius` is in KILOMETRES.
  *
- * PAGING (all optional, all additive — a caller that sends none gets exactly
- * what it got before):
- *   `limit`   page size, capped at MAX_LIMIT
+ * PAGING (all optional):
+ *   `limit`   page size, capped at MAX_LIMIT and defaulting to it. ⚠️ Omitting it
+ *             used to return every row; only builds before 5 relied on that.
  *   `offset`  rows to skip, applied AFTER the radius filter and the exclusions
  *   `exclude` comma-separated ids to omit (e.g. what this session already
  *             swiped), capped at MAX_EXCLUDE
@@ -110,12 +113,10 @@ router.get('/nearby', async (req, res) => {
   const parsedLimit = Number(req.query.limit)
   const limit =
     Number.isFinite(parsedLimit) && parsedLimit > 0
-      ? Math.min(Math.floor(parsedLimit), MAX_LIMIT)
-      : null
+      ? Math.min(Math.ceil(parsedLimit), MAX_LIMIT)
+      : MAX_LIMIT
 
-  const page = limit === null ? pool.slice(offset) : pool.slice(offset, offset + limit)
-
-  res.json(withPhotoUrlsAll(page))
+  res.json(withPhotoUrlsAll(pool.slice(offset, offset + limit)))
 })
 
 /**

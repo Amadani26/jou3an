@@ -47,7 +47,6 @@ const querySchema = z.object({
   // structured fields below. Older clients send only this.
   prompt: z.string().min(1, 'prompt is required'),
   moodChips: z.array(z.string()).default([]),
-  userId: z.string().optional(),
   // Present only when the user picked "Nearby" or an area in the Decide flow.
   lat: z.number().optional(),
   lng: z.number().optional(),
@@ -108,7 +107,6 @@ router.post('/query', optionalAuth, async (req, res) => {
   const {
     prompt,
     moodChips,
-    userId,
     lat,
     lng,
     cuisines,
@@ -119,12 +117,10 @@ router.post('/query', optionalAuth, async (req, res) => {
     excludeIds,
   } = parsed.data
 
-  // Prefer the authenticated user; fall back to a body userId that exists (FK safety)
-  let validUserId: string | null = req.userId ?? null
-  if (!validUserId && userId) {
-    const user = await prisma.user.findUnique({ where: { id: userId } })
-    if (user) validUserId = user.id
-  }
+  // ⚠️ The token is the ONLY thing that says whose decision this is. A `userId`
+  // in the body used to be believed, which let anyone write into another
+  // person's history; one sent now is ignored. No token = a guest decision.
+  const validUserId: string | null = req.userId ?? null
 
   const origin: Coords | null =
     typeof lat === 'number' && typeof lng === 'number' ? { lat, lng } : null
@@ -461,8 +457,19 @@ const selectSchema = z.object({
   actionTaken: z.enum(['DIRECTIONS', 'CALL', 'ORDER', 'SELECT']),
 })
 
-// PATCH /api/decisions/:sessionId/select
-router.patch('/:sessionId/select', async (req, res) => {
+/**
+ * PATCH /api/decisions/:sessionId/select
+ *
+ * A decision made while signed in can only be changed by that same user. A
+ * guest decision belongs to no account, so its unguessable session id is the
+ * only key to it — that is what keeps guest mode working.
+ *
+ * ⚠️ Someone else's decision answers 404, NEVER 401/403: the app sends this in
+ * the background and treats any 401 as an expired login, so a stale token here
+ * would throw the user out to the sign-in screen mid-celebration. It also
+ * avoids confirming that the session exists.
+ */
+router.patch('/:sessionId/select', optionalAuth, async (req, res) => {
   const parsed = selectSchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid request', details: parsed.error.flatten() })
@@ -470,8 +477,23 @@ router.patch('/:sessionId/select', async (req, res) => {
   }
 
   try {
+    const sessionId = String(req.params.sessionId)
+    const existing = await prisma.decisionSession.findUnique({
+      where: { id: sessionId },
+      select: { userId: true, resultIds: true },
+    })
+    if (!existing || (existing.userId && existing.userId !== req.userId)) {
+      res.status(404).json({ error: 'Decision session not found' })
+      return
+    }
+    // The pick has to be one of the three this decision actually offered.
+    if (!existing.resultIds.includes(parsed.data.selectedResultId)) {
+      res.status(400).json({ error: 'That restaurant was not one of the results' })
+      return
+    }
+
     const session = await prisma.decisionSession.update({
-      where: { id: req.params.sessionId },
+      where: { id: sessionId },
       data: {
         selectedResultId: parsed.data.selectedResultId,
         actionTaken: parsed.data.actionTaken,
@@ -483,11 +505,10 @@ router.patch('/:sessionId/select', async (req, res) => {
     // frequently go nowhere, and learning from them would overweight
     // restaurants the user merely considered.
     //
-    // The learner is the session's OWN userId, not the request's. This endpoint
-    // takes no auth (the mobile client fires it in the background, often without
-    // a token) and the session already records who it belongs to. An
-    // anonymously-created session has no one to learn for, which is correct —
-    // attributing it to whoever happens to be holding a token would be wrong.
+    // The learner is the session's OWN userId, which the check above has already
+    // matched to the caller. A guest session has no one to learn for, which is
+    // correct — attributing it to whoever happens to be holding a token would
+    // be wrong.
     const learnerId = session.userId
     if (learnerId && parsed.data.actionTaken === 'SELECT') {
       const restaurant = await prisma.restaurant.findUnique({

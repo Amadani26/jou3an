@@ -57,3 +57,7 @@ client/.artifact-assets/
 # artifact review builds (published to claude.ai, never deployed)
 client/dist-artifact/
 client/dist-ssr/
+
+# Local-only working files. This repo is PUBLIC — these must never be committed.
+.agents/
+Claude outputs/
