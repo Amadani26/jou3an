@@ -3,7 +3,7 @@
  * routers. Postgres and Google are both faked: nothing here can reach either.
  */
 import type { AddressInfo } from 'node:net'
-import type { Server } from 'node:http'
+import { createServer, type Server } from 'node:http'
 import express from 'express'
 import bcrypt from 'bcryptjs'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -309,6 +309,50 @@ describe('photo limit', () => {
   })
 })
 
+describe('a photo that breaks half-way', () => {
+  // An unhandled stream error ends the process (and fails this run), so simply
+  // answering the next request is the assertion.
+  let google_: Server
+  let served: import('node:http').ServerResponse[]
+  beforeEach(async () => {
+    served = []
+    google_ = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': '400000' })
+      res.write(Buffer.alloc(200_000))
+      served.push(res)
+    })
+    await new Promise<void>((resolve) => google_.listen(0, '127.0.0.1', () => resolve()))
+    const { port } = google_.address() as AddressInfo
+    google.photoMediaUrl.mockReturnValue(`http://127.0.0.1:${port}/`)
+    db.restaurant.findMany.mockResolvedValue([])
+  })
+  afterEach(() => {
+    google_.closeAllConnections()
+    google_.close()
+  })
+  const alive = async () =>
+    expect((await call('GET', '/api/restaurants/nearby?limit=20')).status).toBe(200)
+
+  it('does not take the server down when Google drops the connection', async () => {
+    const res = await call('GET', '/api/photos/places/a/photos/b')
+    served.forEach((r) => r.destroy())
+    await expect(res.arrayBuffer()).rejects.toThrow()
+    await alive()
+  })
+
+  it('stops downloading from Google when the card is swiped away', async () => {
+    const swipe = new AbortController()
+    const res = await fetch(`${base}/api/photos/places/a/photos/b`, {
+      headers: { 'x-real-ip': ip },
+      signal: swipe.signal,
+    })
+    expect(res.status).toBe(200)
+    swipe.abort()
+    await vi.waitFor(() => expect(served[0].destroyed).toBe(true))
+    await alive()
+  })
+})
+
 describe('website endpoints', () => {
   const hit = (from: string) => call('GET', '/api/public/demo?area=nowhere', { from })
 
@@ -368,12 +412,28 @@ describe('restaurant catalogue', () => {
     async (query) => expect(await page(query)).toHaveLength(100),
   )
 
+  it('sends old builds more than the 20 cards they ask for', async () => {
+    expect(await page('limit=20')).toHaveLength(60)
+    expect(await page('limit=80')).toHaveLength(80)
+  })
+
+  it('leaves out the internal fields no build reads', async () => {
+    db.restaurant.findMany.mockResolvedValue([{ ...rows[0], photoRefs: ['places/a/photos/b'] }])
+    const [card] = (await page('limit=20')) as unknown as Record<string, unknown>[]
+    expect(card.photoUrls).toEqual(['/api/photos/places/a/photos/b'])
+    expect(card).not.toHaveProperty('photoRefs')
+    const asked = db.restaurant.findMany.mock.calls[0][0].select
+    expect(asked).not.toHaveProperty('openingHours')
+    expect(asked).toMatchObject({ name: true, phoneNumber: true, talabatUrl: true, googleRating: true })
+  })
+
   it('still lets Swipe page through all of Dubai, 20 at a time, seeing each place once', async () => {
     const seen: string[] = []
-    for (let offset = 0; ; offset += 20) {
-      const rows20 = await page(`limit=20&seed=12345${offset ? `&offset=${offset}` : ''}`)
-      seen.push(...rows20.map((r) => r.id))
-      if (rows20.length < 20) break
+    // Exactly what every shipped build does: ask for 20, advance by what came.
+    for (;;) {
+      const got = await page(`limit=20&seed=12345${seen.length ? `&offset=${seen.length}` : ''}`)
+      seen.push(...got.map((r) => r.id))
+      if (got.length < 20) break
     }
     expect(seen).toHaveLength(580)
     expect(new Set(seen).size).toBe(580)

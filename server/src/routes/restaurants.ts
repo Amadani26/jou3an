@@ -16,6 +16,46 @@ const DEFAULT_RADIUS_KM = 5
 const MAX_LIMIT = 100
 
 /**
+ * The fewest rows a page holds, even when fewer are asked for.
+ *
+ * ⚠️ FOR APP BUILDS ALREADY ON PHONES. Swipe asks for 20 at a time, and builds up
+ * to 6 treat ONE failed request as "no more restaurants": they repeat the first
+ * page for the rest of the session. More cards up front means that request comes
+ * later and less often. Safe because every build advances `offset` by the rows it
+ * RECEIVED, and "shorter than I asked for" still means the end.
+ */
+const MIN_PAGE = 60
+
+/**
+ * What a Swipe card and its detail sheet use. The rest (opening hours, Google's
+ * raw types, sync dates) doubled the size of every page and no build reads it.
+ */
+const CARD_FIELDS = {
+  id: true,
+  name: true,
+  cuisineType: true,
+  area: true,
+  areaName: true,
+  priceMin: true,
+  priceMax: true,
+  phone: true,
+  phoneNumber: true,
+  googleMapsUrl: true,
+  talabatUrl: true,
+  noonUrl: true,
+  deliverooUrl: true,
+  tags: true,
+  ratingScore: true,
+  averageCalories: true,
+  description: true,
+  photoRefs: true,
+  lat: true,
+  lng: true,
+  googleRating: true,
+  googleRatingCount: true,
+} as const
+
+/**
  * Cap on the `exclude` list.
  *
  * It rides in the query string, and a few hundred cuids is already ~8 KB. Past
@@ -43,7 +83,7 @@ function parseExclude(raw: unknown): Set<string> {
  * ordered by id so paging is stable. `radius` is in KILOMETRES.
  *
  * PAGING (all optional):
- *   `limit`   page size, capped at MAX_LIMIT and defaulting to it. ⚠️ Omitting it
+ *   `limit`   page size, between MIN_PAGE and MAX_LIMIT, defaulting to the latter. ⚠️ Omitting it
  *             used to return every row; only builds before 5 relied on that.
  *   `offset`  rows to skip, applied AFTER the radius filter and the exclusions
  *   `exclude` comma-separated ids to omit (e.g. what this session already
@@ -80,6 +120,7 @@ router.get('/nearby', async (req, res) => {
   // same thing from one request to the next.
   const restaurants = await prisma.restaurant.findMany({
     where: SERVEABLE_WHERE,
+    select: CARD_FIELDS,
     orderBy: { id: 'asc' },
   })
 
@@ -114,10 +155,12 @@ router.get('/nearby', async (req, res) => {
   const parsedLimit = Number(req.query.limit)
   const limit =
     Number.isFinite(parsedLimit) && parsedLimit > 0
-      ? Math.min(Math.ceil(parsedLimit), MAX_LIMIT)
+      ? Math.min(Math.max(Math.ceil(parsedLimit), MIN_PAGE), MAX_LIMIT)
       : MAX_LIMIT
 
-  res.json(withPhotoUrlsAll(pool.slice(offset, offset + limit)))
+  // photoRefs only feed photoUrls; sending both would repeat every name.
+  const page = withPhotoUrlsAll(pool.slice(offset, offset + limit))
+  res.json(page.map(({ photoRefs: _photoRefs, ...card }) => card))
 })
 
 /**

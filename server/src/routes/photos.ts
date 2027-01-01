@@ -1,8 +1,8 @@
 import { Router, type Response } from 'express'
-import { Readable } from 'node:stream'
 import { isValidPhotoName, photoMediaUrl } from '../services/googlePlaces'
 import { healPhotoName } from '../services/photoHeal'
 import { clientKey } from '../lib/clientIp'
+import { photoSignal, sendPhoto } from '../lib/sendPhoto'
 import { APP_PHOTO_LIMIT } from '../lib/rateLimits'
 import {
   PHOTO_PLACEHOLDER_CONTENT_TYPE,
@@ -29,6 +29,7 @@ const STALE_NAME_STATUSES = new Set([400, 403, 404])
  * box — the one thing this route exists to make impossible.
  */
 function servePlaceholder(res: Response) {
+  if (res.destroyed) return // the phone has already moved on
   res.status(200)
   res.setHeader('Content-Type', PHOTO_PLACEHOLDER_CONTENT_TYPE)
   res.setHeader('Cache-Control', PLACEHOLDER_CACHE_CONTROL)
@@ -71,12 +72,13 @@ router.get('/*photoRef', async (req, res) => {
 
   try {
     // fetch follows the Places media redirect and hands back the image bytes.
-    let upstream = await fetch(photoMediaUrl(photoName, MAX_WIDTH_PX))
+    const signal = photoSignal(res)
+    let upstream = await fetch(photoMediaUrl(photoName, MAX_WIDTH_PX), { signal })
 
     if (!upstream.ok && STALE_NAME_STATUSES.has(upstream.status)) {
       const fresh = await healPhotoName(photoName)
       if (fresh && fresh !== photoName) {
-        upstream = await fetch(photoMediaUrl(fresh, MAX_WIDTH_PX))
+        upstream = await fetch(photoMediaUrl(fresh, MAX_WIDTH_PX), { signal })
       }
     }
 
@@ -97,7 +99,7 @@ router.get('/*photoRef', async (req, res) => {
     const length = upstream.headers.get('content-length')
     if (length) res.setHeader('Content-Length', length)
 
-    Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res)
+    await sendPhoto(upstream, res)
   } catch {
     // Network failure, PlacesConfigError, anything — the app must never show
     // a broken image, so every unhandled path ends at the placeholder.
