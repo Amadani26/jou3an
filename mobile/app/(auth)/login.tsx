@@ -7,11 +7,14 @@ import RedButton from '../../components/RedButton'
 import Wordmark from '../../components/Wordmark'
 import { useAuth } from '../../contexts/AuthContext'
 import { loginFailureMessage } from '../../lib/connection'
+import { useKeyboardHeight } from '../../lib/useKeyboardHeight'
 
 export default function LoginScreen() {
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const { login } = useAuth()
+  const keyboard = useKeyboardHeight()
+  const typing = keyboard > 0
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -36,13 +39,17 @@ export default function LoginScreen() {
     router.replace('/(tabs)')
   }
 
+  // ⚠️ Same rule as signup: the screen ends where the keyboard starts, and what
+  // isn't needed mid-form steps aside so the button always fits above it. Two
+  // fields are short enough that nothing has to scroll.
   return (
     <View
       style={{
         flex: 1,
         backgroundColor: '#080808',
         paddingHorizontal: 24,
-        paddingTop: insets.top,
+        paddingTop: insets.top + (typing ? 52 : 0),
+        paddingBottom: typing ? keyboard + 12 : 0,
         justifyContent: 'center',
       }}
     >
@@ -67,13 +74,14 @@ export default function LoginScreen() {
 
       {/* Text wordmark — the `ج` mark is gone and a new one is being drawn;
           type is the honest placeholder. See components/Wordmark. */}
-      <Wordmark size={26} />
+      {typing ? null : <Wordmark size={26} />}
 
       <Text
         style={{
-          marginTop: 14,
+          marginTop: typing ? 0 : 14,
+          marginBottom: typing ? 14 : 0,
           fontFamily: 'DMSans_800ExtraBold',
-          fontSize: 28,
+          fontSize: typing ? 22 : 28,
           fontWeight: '800',
           letterSpacing: -1,
           color: '#F2EDE8',
@@ -81,17 +89,19 @@ export default function LoginScreen() {
       >
         Welcome back
       </Text>
-      <Text
-        style={{
-          fontFamily: 'DMSans_400Regular',
-          fontSize: 14,
-          color: '#8A847E',
-          marginTop: 6,
-          marginBottom: 32,
-        }}
-      >
-        Sign in to keep deciding.
-      </Text>
+      {typing ? null : (
+        <Text
+          style={{
+            fontFamily: 'DMSans_400Regular',
+            fontSize: 14,
+            color: '#8A847E',
+            marginTop: 6,
+            marginBottom: 32,
+          }}
+        >
+          Sign in to keep deciding.
+        </Text>
+      )}
 
       {/* Grouped input fields */}
       <View
@@ -158,31 +168,33 @@ export default function LoginScreen() {
       ) : null}
 
       {/* Bottom link */}
-      <View
-        style={{
-          flexDirection: 'row',
-          justifyContent: 'center',
-          marginTop: 28,
-        }}
-      >
-        <Text
-          style={{ fontFamily: 'DMSans_400Regular', fontSize: 13, color: '#8A847E' }}
+      {typing ? null : (
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'center',
+            marginTop: 28,
+          }}
         >
-          No account?{' '}
-        </Text>
-        <Link href="/(auth)/signup" replace asChild>
           <Text
-            style={{
-              fontFamily: 'DMSans_700Bold',
-              fontSize: 13,
-              fontWeight: '700',
-              color: '#E8272A',
-            }}
+            style={{ fontFamily: 'DMSans_400Regular', fontSize: 13, color: '#8A847E' }}
           >
-            Sign up
+            No account?{' '}
           </Text>
-        </Link>
-      </View>
+          <Link href="/(auth)/signup" replace asChild>
+            <Text
+              style={{
+                fontFamily: 'DMSans_700Bold',
+                fontSize: 13,
+                fontWeight: '700',
+                color: '#E8272A',
+              }}
+            >
+              Sign up
+            </Text>
+          </Link>
+        </View>
+      )}
     </View>
   )
 }

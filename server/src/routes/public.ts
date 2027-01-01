@@ -1,5 +1,4 @@
 import { Router, type Request, type Response } from 'express'
-import { Readable } from 'node:stream'
 import prisma from '../lib/prisma'
 import { decide } from '../services/engine'
 import { toEngineContext } from '../services/engine/request'
@@ -17,6 +16,7 @@ import {
 } from '../services/googlePlaces'
 import { DailyCap, IpRateLimiter, dubaiDay } from '../lib/publicRate'
 import { clientKey } from '../lib/clientIp'
+import { photoSignal, sendPhoto } from '../lib/sendPhoto'
 
 /**
  * PUBLIC, READ-ONLY endpoints for the marketing site (jou3an.me).
@@ -298,7 +298,7 @@ router.get('/demo-photo/:placeId', async (req: Request, res: Response) => {
       res.status(404).json({ error: 'No photo' })
       return
     }
-    const upstream = await fetch(photoMediaUrl(name, 400))
+    const upstream = await fetch(photoMediaUrl(name, 400), { signal: photoSignal(res) })
     if (!upstream.ok || !upstream.body) {
       res.status(502).json({ error: 'Unable to load photo' })
       return
@@ -310,9 +310,9 @@ router.get('/demo-photo/:placeId', async (req: Request, res: Response) => {
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
     const length = upstream.headers.get('content-length')
     if (length) res.setHeader('Content-Length', length)
-    Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res)
+    await sendPhoto(upstream, res)
   } catch {
-    res.status(502).json({ error: 'Unable to load photo' })
+    if (!res.destroyed) res.status(502).json({ error: 'Unable to load photo' })
   }
 })
 
