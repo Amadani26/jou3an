@@ -2,6 +2,7 @@ import axios from 'axios'
 import * as SecureStore from 'expo-secure-store'
 import { router } from 'expo-router'
 import { COULD_NOT_REACH } from './connection'
+import { guestDecisions } from './guestDecisions'
 import { parseCachedUser } from './session'
 
 // The ONE place the API origin is resolved. EXPO_PUBLIC_* vars are inlined at
@@ -56,9 +57,11 @@ api.interceptors.response.use(
     const url: string = error?.config?.url ?? ''
     if (status === 401 && !url.includes('/api/auth/')) {
       try {
-        // A late answer to a previous login must not end the current one.
+        // A late answer to a previous login must not end the current one, nor
+        // drag someone who has just left (deleted, signed out) to sign-in.
         const token = await getToken()
-        if (token && error.config?.headers?.Authorization !== `Bearer ${token}`) {
+        const sent = error.config?.headers?.Authorization
+        if (sent && sent !== `Bearer ${token}`) {
           return Promise.reject(error)
         }
         await clearSession()
@@ -227,6 +230,8 @@ export interface DecisionResponse {
    * can see through. Absent on the v1 path, which tracks nothing.
    */
   cycled?: boolean
+  /** Made by someone signed out, so this phone has to remember it. */
+  guest?: boolean
 }
 
 /**
@@ -390,6 +395,7 @@ export async function postDecisionQuery(body: {
   excludeIds?: string[]
 }): Promise<DecisionResponse> {
   const { data } = await api.post<DecisionResponse>('/api/decisions/query', body)
+  await rememberIfGuest(data)
   return data
 }
 
@@ -532,7 +538,43 @@ export async function tinderSuggest(
     likedIds,
     ...(swipes.length ? { swipes } : {}),
   })
+  await rememberIfGuest(data)
   return data
+}
+
+/* ------------------------------------------------------------------ */
+/* Deleting an account, clearing a guest's data                        */
+/* ------------------------------------------------------------------ */
+
+const guestList = guestDecisions({
+  get: (key) => SecureStore.getItemAsync(key),
+  set: (key, value) => SecureStore.setItemAsync(key, value),
+  remove: (key) => SecureStore.deleteItemAsync(key),
+})
+
+/** Never worth failing a decision over. */
+async function rememberIfGuest({ guest, sessionId }: DecisionResponse) {
+  if (guest) await guestList.add(sessionId).catch(() => {})
+}
+
+/**
+ * Permanently delete the signed-in account, plus anything this phone decided
+ * while signed out. The server takes "whose" from the token alone.
+ *
+ * Resolves only once the server has confirmed it. Safe to call again.
+ */
+export async function deleteMyAccount(): Promise<void> {
+  const guestDecisionIds = await guestList.all().catch(() => [])
+  await api.post('/api/users/me/delete', { guestDecisionIds })
+  await guestList.forget(guestDecisionIds).catch(() => {})
+}
+
+/** A guest's "Clear my data": off the server first, then off the phone. */
+export async function clearGuestData(): Promise<void> {
+  const decisionIds = await guestList.all()
+  if (!decisionIds.length) return
+  await api.post('/api/decisions/forget', { decisionIds })
+  await guestList.forget(decisionIds)
 }
 
 /* ------------------------------------------------------------------ */

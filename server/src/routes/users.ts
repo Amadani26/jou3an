@@ -2,9 +2,11 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { Adventurousness, BudgetRange, LocationArea } from '@prisma/client'
 import prisma from '../lib/prisma'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, tokenUserId } from '../middleware/auth'
 import { DIETARY_NEEDS, dietaryEnforcement } from '../lib/dietary'
 import { MAX_LOVED_CUISINES, saveTasteQuiz } from '../services/tasteQuiz'
+import { deleteAccount } from '../services/accountDeletion'
+import { guestDecisionIds } from '../lib/guestDecisions'
 
 const router = Router()
 
@@ -128,6 +130,38 @@ router.post('/me/taste-quiz', requireAuth, async (req, res) => {
     })
   } catch {
     res.status(404).json({ error: 'User not found' })
+  }
+})
+
+/**
+ * POST /api/users/me/delete — permanently delete the caller's own account.
+ *
+ * ⚠️ The token is the ONLY thing that says whose. No account id is accepted.
+ *
+ * Not requireAuth: that answers 401 once the account is gone, and a phone whose
+ * first reply got lost must be able to ask again and hear "done". POST because a
+ * DELETE's body isn't reliably forwarded, and the phone's guest decisions go too.
+ */
+router.post('/me/delete', async (req, res) => {
+  const userId = tokenUserId(req)
+  if (!userId) {
+    res.status(401).json({ error: 'Invalid or expired token' })
+    return
+  }
+  const parsed = z
+    .object({ guestDecisionIds: guestDecisionIds.default([]) })
+    .safeParse(req.body ?? {})
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid request' })
+    return
+  }
+
+  try {
+    await deleteAccount(userId, parsed.data.guestDecisionIds)
+    res.json({ deleted: true })
+  } catch (err) {
+    console.error('[account] deletion failed, nothing was deleted:', err)
+    res.status(500).json({ error: "Your account wasn't deleted. Please try again." })
   }
 })
 

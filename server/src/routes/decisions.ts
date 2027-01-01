@@ -1,8 +1,8 @@
-import { Router } from 'express'
+import { Router, type Response } from 'express'
 import { z } from 'zod'
 import prisma from '../lib/prisma'
 import { decideRestaurants } from '../services/decisionEngine'
-import { optionalAuth, requireAuth } from '../middleware/auth'
+import { accountGone, optionalAuth, requireAuth } from '../middleware/auth'
 import { photoProxyPath, withPhotoUrlsAll } from '../lib/photos'
 import { SERVEABLE_WHERE, isServeable } from '../lib/venueType'
 import {
@@ -11,8 +11,16 @@ import {
   getEffectiveTasteVector,
   type TasteEvent,
 } from '../services/tasteProfile'
-import { decide, type Decision3, type EngineInput } from '../services/engine'
-import { getPickRates, getRecentSelections, logDecision } from '../services/engine/log'
+import { decide, type EngineInput } from '../services/engine'
+import {
+  getPickRates,
+  getRecentSelections,
+  isAccountGone,
+  saveDecision,
+  type DecisionAudit,
+} from '../services/engine/log'
+import { deleteGuestDecisions } from '../services/accountDeletion'
+import { guestDecisionIds } from '../lib/guestDecisions'
 import { toEngineContext } from '../services/engine/request'
 import {
   distanceKm as kmBetween,
@@ -83,6 +91,21 @@ const querySchema = z.object({
   excludeIds: z.array(z.string()).max(MAX_EXCLUDE_IDS).default([]),
 })
 
+/** Save a decision, or answer "signed out" if its account was deleted meanwhile. */
+async function saveOrSignOut(
+  res: Response,
+  data: Parameters<typeof saveDecision>[0],
+  audit: DecisionAudit | null,
+) {
+  try {
+    return await saveDecision(data, audit)
+  } catch (err) {
+    if (!isAccountGone(err)) throw err
+    accountGone(res)
+    return null
+  }
+}
+
 /** Engine v2 is opt-in per environment while it runs alongside the matcher. */
 const engineV2Enabled = () => process.env.ENGINE_V2 === 'true'
 
@@ -149,10 +172,9 @@ router.post('/query', optionalAuth, async (req, res) => {
   // the brief is spent and these are the top picks again. v1 never cycles —
   // it has no notion of what the user has already been shown.
   let cycled = false
-  // Captured on the v2 path so the audit row can be written once the session
-  // exists (DecisionLog.sessionId is the join back to what the user saw).
-  let auditInput: EngineInput | null = null
-  let auditDecision: Decision3 | null = null
+  // Captured on the v2 path so the audit row can be written with the session
+  // (DecisionLog.sessionId is the join back to what the user saw).
+  let audit: DecisionAudit | null = null
 
   if (engineV2Enabled()) {
     // ---------------- DecisionEngine v2 ----------------
@@ -204,8 +226,7 @@ router.post('/query', optionalAuth, async (req, res) => {
       reason: p.reason,
     }))
 
-    auditInput = engineInput
-    auditDecision = decision
+    audit = { input: engineInput, decision }
   } else {
     // ---------------- Legacy keyword matcher ----------------
     // Same gate as the engine: de-listed rows and parked cafes are never served.
@@ -239,24 +260,23 @@ router.post('/query', optionalAuth, async (req, res) => {
       : r,
   )
 
-  const session = await prisma.decisionSession.create({
-    data: {
+  const session = await saveOrSignOut(
+    res,
+    {
       userId: validUserId,
       promptText: prompt,
       moodChipsUsed: moodChips,
       resultIds: results.map((r) => r.id),
     },
-  })
-
-  // Audit the invocation now that the session id exists. logDecision swallows
-  // its own errors, so this can never cost the user their decision.
-  if (auditInput && auditDecision) {
-    await logDecision(auditInput, auditDecision, session.id)
-  }
+    audit,
+  )
+  if (!session) return
 
   res.json({
     results: withPhotoUrlsAll(results),
     sessionId: session.id,
+    // Tells the phone to remember this one, so "Clear my data" can find it.
+    guest: !validUserId,
     // Which radius tier actually produced these picks.
     radiusKm,
     radiusTier,
@@ -381,16 +401,39 @@ router.post('/tinder-suggest', optionalAuth, async (req, res) => {
     )
   }
 
-  const session = await prisma.decisionSession.create({
-    data: {
+  const session = await saveOrSignOut(
+    res,
+    {
       userId: req.userId ?? null,
       promptText: 'Tinder suggestions',
       moodChipsUsed: [],
       resultIds: results.map((r) => r.id),
     },
-  })
+    null,
+  )
+  if (!session) return
 
-  res.json({ results: withPhotoUrlsAll(results), sessionId: session.id })
+  res.json({
+    results: withPhotoUrlsAll(results),
+    sessionId: session.id,
+    guest: !req.userId,
+  })
+})
+
+/**
+ * POST /api/decisions/forget — a guest's "Clear my data".
+ *
+ * No login: a guest has none, and knowing the ids is the proof, exactly as it is
+ * for changing a guest decision below.
+ */
+router.post('/forget', async (req, res) => {
+  const parsed = z.object({ decisionIds: guestDecisionIds }).safeParse(req.body)
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid request' })
+    return
+  }
+  await deleteGuestDecisions(parsed.data.decisionIds)
+  res.json({ ok: true })
 })
 
 // GET /api/decisions/history — the signed-in user's picks (selection made),

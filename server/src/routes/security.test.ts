@@ -6,20 +6,24 @@ import type { AddressInfo } from 'node:net'
 import { createServer, type Server } from 'node:http'
 import express from 'express'
 import bcrypt from 'bcryptjs'
+import { Prisma } from '@prisma/client'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { catalogue, resetIds } from '../services/engine/fixtures'
 
 const db = vi.hoisted(() => ({
-  user: { findUnique: vi.fn(), create: vi.fn() },
+  $transaction: vi.fn(),
+  $queryRaw: vi.fn(),
+  user: { findUnique: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
   restaurant: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn() },
   decisionSession: {
     create: vi.fn(),
     findUnique: vi.fn(),
     findMany: vi.fn(),
     update: vi.fn(),
+    deleteMany: vi.fn(),
   },
-  decisionLog: { create: vi.fn() },
-  userTasteProfile: { findUnique: vi.fn(), upsert: vi.fn() },
+  decisionLog: { create: vi.fn(), deleteMany: vi.fn() },
+  userTasteProfile: { findUnique: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
 }))
 vi.mock('../lib/prisma', () => ({ default: db, prisma: db }))
 
@@ -38,6 +42,7 @@ import photosRouter from './photos'
 import placesRouter from './places'
 import publicRouter from './public'
 import restaurantsRouter from './restaurants'
+import usersRouter from './users'
 
 const ALICE = { id: 'alice-id', email: 'alice@example.com', passwordHash: bcrypt.hashSync('right-password', 4) }
 const MALLORY = { id: 'mallory-id', email: 'mallory@example.com', passwordHash: null }
@@ -57,6 +62,7 @@ beforeAll(async () => {
   app.use('/api/places', placesRouter)
   app.use('/api/public', publicRouter)
   app.use('/api/restaurants', restaurantsRouter)
+  app.use('/api/users', usersRouter)
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', () => resolve())
   })
@@ -96,6 +102,7 @@ const call = (
 beforeEach(() => {
   ip = freshIp()
   vi.resetAllMocks()
+  db.$transaction.mockImplementation(async (work: (tx: typeof db) => unknown) => work(db))
   db.user.findUnique.mockImplementation(async ({ where }) =>
     USERS.find((u) => u.id === where.id || u.email === where.email) ?? null,
   )
@@ -196,6 +203,109 @@ describe('decisions belong to whoever made them', () => {
       expect(res.status).toBe(200)
       expect(owner()).toBe(MALLORY.id)
     })
+  })
+})
+
+describe('deleting an account', () => {
+  const GONE = { id: 'deleted-id' }
+  const remove = (opts: Parameters<typeof call>[2] = {}) => call('POST', '/api/users/me/delete', opts)
+  const deletes = [
+    db.decisionLog.deleteMany,
+    db.decisionSession.deleteMany,
+    db.userTasteProfile.deleteMany,
+    db.user.deleteMany,
+  ]
+
+  it('needs a real login', async () => {
+    expect((await remove()).status).toBe(401)
+    expect((await remove({ headers: { authorization: 'Bearer forged' } })).status).toBe(401)
+    deletes.forEach((d) => expect(d).not.toHaveBeenCalled())
+  })
+
+  it('deletes the caller and nobody else, whatever the body says', async () => {
+    const res = await remove({ as: MALLORY, body: { userId: ALICE.id, id: ALICE.id, email: ALICE.email } })
+    expect(res.status).toBe(200)
+    deletes.forEach((d) => expect(d).toHaveBeenCalledOnce())
+    expect(JSON.stringify(deletes.map((d) => d.mock.calls))).not.toContain(ALICE.id)
+    expect(db.user.deleteMany).toHaveBeenCalledWith({ where: { id: MALLORY.id } })
+  })
+
+  it('only ever deletes unowned decisions from the guest list', async () => {
+    await remove({ as: ALICE, body: { guestDecisionIds: ['g1'] } })
+    expect(db.decisionSession.deleteMany).toHaveBeenLastCalledWith({ where: { id: { in: ['g1'] }, userId: null } })
+    expect(db.decisionLog.deleteMany).toHaveBeenLastCalledWith({ where: { sessionId: { in: ['g1'] }, userId: null } })
+  })
+
+  it('says "done" when asked again, in case the first reply was lost', async () => {
+    expect((await remove({ as: GONE })).status).toBe(200)
+  })
+
+  it('reports a failure as a 500, never as done', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    db.user.deleteMany.mockRejectedValue(new Error('database went away'))
+    expect((await remove({ as: ALICE })).status).toBe(500)
+  })
+
+  it('signs out every other phone, instead of letting it carry on as a guest', async () => {
+    for (const [method, path, body] of [
+      ['POST', '/api/decisions/query', { prompt: 'x' }],
+      ['POST', '/api/decisions/tinder-suggest', {}],
+      ['PATCH', '/api/decisions/s1/select', { selectedResultId: 'r1', actionTaken: 'SELECT' }],
+      ['GET', '/api/decisions/history', undefined],
+      ['GET', '/api/auth/me', undefined],
+      ['GET', '/api/users/me', undefined],
+    ] as const) {
+      expect((await call(method, path, { as: GONE, body })).status, path).toBe(401)
+    }
+    expect(db.decisionSession.create).not.toHaveBeenCalled()
+  })
+
+  it('signs out a request that was half-way through when the account went', async () => {
+    db.restaurant.findMany.mockResolvedValue(catalogue())
+    db.decisionSession.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('fk', { code: 'P2003', clientVersion: 'x' }),
+    )
+    const res = await call('POST', '/api/decisions/query', { as: ALICE, body: { prompt: 'x' } })
+    expect(res.status).toBe(401)
+  })
+})
+
+describe('guest data', () => {
+  const query = (as?: { id: string }) => {
+    vi.stubEnv('ENGINE_V2', 'true')
+    resetIds()
+    db.restaurant.findMany.mockResolvedValue(catalogue())
+    return call('POST', '/api/decisions/query', { as, body: { prompt: 'x', lat: 25.08, lng: 55.14 } })
+  }
+  const log = () => db.decisionLog.create.mock.calls[0][0].data
+
+  it('never records the coordinates, distances or what was in range', async () => {
+    const res = await json(await query())
+    expect(res.guest).toBe(true)
+    expect(res.results).toHaveLength(3)
+    expect(res.results[0].distanceKm).toEqual(expect.any(Number)) // the guest still sees it
+    expect(log().inputSummary).toMatchObject({ lat: null, lng: null, scoredCount: null })
+    expect(log().breakdown).toHaveLength(3)
+    expect(log().breakdown.every((b: { distanceKm: unknown }) => b.distanceKm === null)).toBe(true)
+  })
+
+  it('still records it for account holders, as the privacy policy says', async () => {
+    expect((await json(await query(ALICE))).guest).toBe(false)
+    expect(log()).toMatchObject({ userId: ALICE.id, inputSummary: { lat: 25.08, lng: 55.14 } })
+  })
+
+  it('keeps the decision when only the log fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    db.decisionLog.create.mockRejectedValue(new Error('disk full'))
+    expect((await query(ALICE)).status).toBe(200)
+  })
+
+  it('is cleared by id, and only when it belongs to no account', async () => {
+    const res = await call('POST', '/api/decisions/forget', { body: { decisionIds: ['g1', 'g2'] } })
+    expect(res.status).toBe(200)
+    expect(db.decisionSession.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['g1', 'g2'] }, userId: null } })
+    expect(db.decisionLog.deleteMany).toHaveBeenCalledWith({ where: { sessionId: { in: ['g1', 'g2'] }, userId: null } })
+    expect((await call('POST', '/api/decisions/forget', { body: {} })).status).toBe(400)
   })
 })
 
