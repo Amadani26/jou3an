@@ -49,6 +49,13 @@ import {
 import { openCallFor, openDirectionsFor, openOrderFor } from '../../lib/actions'
 import { locate } from '../../lib/locate'
 import { getPlaceholderImage } from '../../lib/placeholderImages'
+import {
+  ANYWHERE,
+  RADIUS_DEFAULT,
+  swipeSession,
+  type DeckLocation,
+  type LocationMode,
+} from '../../lib/swipeSession'
 import { usePressed } from '../../lib/usePressed'
 
 const { width: W, height: H } = Dimensions.get('window')
@@ -76,7 +83,6 @@ const REFILL_AT = 3
  */
 const RADIUS_MIN = 2
 const RADIUS_MAX = 15
-const RADIUS_DEFAULT = 5
 /**
  * Settle time between letting go of the slider and reloading.
  *
@@ -114,35 +120,6 @@ const CHIP_H = CHIP_THUMB + CHIP_PAD * 2
 const CHIP_RADIUS = CHIP_THUMB_RADIUS + CHIP_PAD
 /** Enough for ~15 characters before the ellipsis — a recognisable prefix. */
 const CHIP_NAME_MAX = 110
-
-type LocationMode = 'nearby' | 'anywhere' | 'area'
-
-interface DeckLocation {
-  mode: LocationMode
-  /** Null for 'anywhere', and for 'nearby' until permission is granted. */
-  coords: { lat: number; lng: number } | null
-  /** The picked area's name, shown on the pill. Null unless mode is 'area'. */
-  areaLabel: string | null
-}
-
-const ANYWHERE: DeckLocation = { mode: 'anywhere', coords: null, areaLabel: null }
-
-/**
- * The location choice, remembered for the session.
- *
- * Module-level on purpose: the tab unmounts when you leave it, and re-deciding
- * "where am I eating" every time you come back to the deck is exactly the kind
- * of re-work this app exists to remove. It is NOT persisted to disk — a new
- * launch starts from Anywhere, because yesterday's area is rarely today's.
- */
-let sessionLocation: DeckLocation = ANYWHERE
-
-/**
- * The radius, remembered for the session alongside the location — same
- * reasoning, same lifetime: it survives leaving the tab, and dies with the
- * process rather than being persisted.
- */
-let sessionRadiusKm = RADIUS_DEFAULT
 
 /**
  * The seed that deals this session's deck.
@@ -717,7 +694,7 @@ export default function TinderScreen() {
   const [dragging, setDragging] = useState(false)
 
   /* ---------------- Location filter ---------------- */
-  const [location, setLocation] = useState<DeckLocation>(sessionLocation)
+  const [location, setLocation] = useState<DeckLocation>(swipeSession.location)
   const [areaSheetOpen, setAreaSheetOpen] = useState(false)
   /**
    * The radius the slider is showing. Seeded from the session so coming back
@@ -726,7 +703,7 @@ export default function TinderScreen() {
    * It is also updated mid-drag (one setState per whole kilometre), which is
    * what makes the label live without the deck reloading under the finger.
    */
-  const [radiusKm, setRadiusKm] = useState(sessionRadiusKm)
+  const [radiusKm, setRadiusKm] = useState(swipeSession.radiusKm)
   /** Coalesces a release, so drag–release–drag–release reloads once. */
   const radiusReload = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -846,7 +823,7 @@ export default function TinderScreen() {
           rows = await fetchPage(0)
           if (token !== loadToken.current) return
           if (rows.length) {
-            sessionRadiusKm = radiusKm
+            swipeSession.radiusKm = radiusKm
             setRadiusKm(radiusKm)
             message = `Nothing within ${wantedKm} km, so we widened it to ${radiusKm} km`
           }
@@ -884,7 +861,7 @@ export default function TinderScreen() {
 
   // First load. Restores whatever the session last chose — place and range.
   useEffect(() => {
-    loadDeck(sessionLocation, sessionRadiusKm)
+    loadDeck(swipeSession.location, swipeSession.radiusKm)
   }, [loadDeck])
 
   /**
@@ -951,9 +928,9 @@ export default function TinderScreen() {
 
   const applyLocation = useCallback(
     async (next: DeckLocation) => {
-      sessionLocation = next
+      swipeSession.location = next
       setLocation(next)
-      await loadDeck(next, sessionRadiusKm, true)
+      await loadDeck(next, swipeSession.radiusKm, true)
     },
     [loadDeck],
   )
@@ -974,12 +951,12 @@ export default function TinderScreen() {
   const commitRadius = useCallback(
     (km: number) => {
       setRadiusKm(km)
-      sessionRadiusKm = km
+      swipeSession.radiusKm = km
       if (radiusReload.current) clearTimeout(radiusReload.current)
       radiusReload.current = setTimeout(() => {
-        // `sessionLocation` rather than `location`: this closure is memoised on
+        // `swipeSession.location` rather than `location`: this closure is memoised on
         // [loadDeck] and the user may have switched place since it was made.
-        void loadDeck(sessionLocation, km)
+        void loadDeck(swipeSession.location, km)
       }, RADIUS_RELOAD_DELAY_MS)
     },
     [loadDeck],
@@ -1300,7 +1277,7 @@ export default function TinderScreen() {
             onRetry={() => {
               // Mid-deck, clearing the flag re-runs the refill and keeps the place.
               if (restaurants.length) setLoadFailed(false)
-              else void loadDeck(sessionLocation, sessionRadiusKm)
+              else void loadDeck(swipeSession.location, swipeSession.radiusKm)
             }}
           />
         ) : loading || (!current && !done) ? (

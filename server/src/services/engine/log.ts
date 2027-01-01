@@ -5,61 +5,101 @@
  * Postgres lives here: writing the audit row, and reading the two pieces of
  * user history the engine needs injected (recent selections + pick rates).
  */
-import type { Prisma } from '@prisma/client'
+import { Prisma, type DecisionSession } from '@prisma/client'
 import prisma from '../../lib/prisma'
 import type { Decision3, EngineInput, RecentSelection } from './types'
 import { DAMPING_DAYS } from './select'
 
+export interface DecisionAudit {
+  input: EngineInput
+  decision: Decision3
+}
+
+/** The account was deleted while this request was running. */
+export const isAccountGone = (err: unknown): boolean =>
+  err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003'
+
 /**
- * Fire-and-forget audit write.
+ * What one audit row stores.
  *
- * Never throws: a telemetry failure must not cost the user their decision. The
- * caller can await it, but nothing downstream should depend on it succeeding.
+ * ⚠️ NO COORDINATES OR DISTANCES FOR GUESTS. Dropping the coordinates alone would
+ * not do it: the distance to a few restaurants, or just the list of everything
+ * within 5 km, is enough to work out where someone stood. So a guest's row keeps
+ * only the three picks, without distances. After a nearby search those three
+ * still hint at the general area (a few km), and the privacy policy says so.
  */
-export async function logDecision(
-  input: EngineInput,
-  decision: Decision3,
-  sessionId?: string | null,
-): Promise<void> {
-  try {
-    await prisma.decisionLog.create({
-      data: {
-        userId: input.userId ?? null,
-        sessionId: sessionId ?? null,
-        inputSummary: {
-          formatFilter: input.context.formatFilter,
-          vibe: input.context.vibe,
-          budget: input.context.budget,
-          lat: input.context.lat ?? null,
-          lng: input.context.lng ?? null,
-          dateISO: input.context.date.toISOString(),
-          refreshNonce: String(input.context.refreshNonce ?? ''),
-          seed: decision.seed,
-          candidateCount: input.candidates.length,
-          scoredCount: decision.breakdown.length,
-          relaxed: decision.relaxed,
-          wildcardUsed: decision.wildcardUsed,
-          cuisines: input.context.cuisines ?? [],
-          // How much Refresh had already ruled out, and whether the brief ran
-          // dry and came back round. A log row with a large count and
-          // cycled:true is a user who exhausted everything we had for them —
-          // the catalogue signal, read from the other end.
-          excludeCount: (input.context.excludeIds ?? []).length,
-          cycled: decision.cycled,
-          // Which half of the taste vector was read. Worth recording even
-          // though it is derivable from `dateISO`: the lunch/dinner boundary is
-          // a tunable constant, so a log row written under today's boundary
-          // must still say what it actually did.
-          mealContext: decision.breakdown[0]?.mealContext ?? null,
-        } as Prisma.InputJsonValue,
-        breakdown: decision.breakdown as unknown as Prisma.InputJsonValue,
-        chosenIds: decision.picks.map((p) => p.restaurant.id),
-        radiusTier: decision.radiusTier,
-      },
-    })
-  } catch (err) {
-    console.error('[DecisionEngine] failed to write DecisionLog:', err)
+export function auditRow(
+  { input, decision }: DecisionAudit,
+  sessionId: string,
+): Prisma.DecisionLogUncheckedCreateInput {
+  const guest = !input.userId
+  const chosenIds = decision.picks.map((p) => p.restaurant.id)
+  const breakdown = guest
+    ? decision.breakdown
+        .filter((b) => chosenIds.includes(b.restaurantId))
+        .map((b) => ({ ...b, distanceKm: null }))
+    : decision.breakdown
+
+  return {
+    userId: input.userId ?? null,
+    sessionId,
+    inputSummary: {
+      formatFilter: input.context.formatFilter,
+      vibe: input.context.vibe,
+      budget: input.context.budget,
+      lat: guest ? null : (input.context.lat ?? null),
+      lng: guest ? null : (input.context.lng ?? null),
+      dateISO: input.context.date.toISOString(),
+      refreshNonce: String(input.context.refreshNonce ?? ''),
+      seed: decision.seed,
+      candidateCount: input.candidates.length,
+      // How many places were in range is itself a hint at where.
+      scoredCount: guest ? null : decision.breakdown.length,
+      relaxed: decision.relaxed,
+      wildcardUsed: decision.wildcardUsed,
+      cuisines: input.context.cuisines ?? [],
+      // How much Refresh had already ruled out, and whether the brief ran
+      // dry and came back round. A log row with a large count and
+      // cycled:true is a user who exhausted everything we had for them —
+      // the catalogue signal, read from the other end.
+      excludeCount: (input.context.excludeIds ?? []).length,
+      cycled: decision.cycled,
+      // Which half of the taste vector was read. Worth recording even
+      // though it is derivable from `dateISO`: the lunch/dinner boundary is
+      // a tunable constant, so a log row written under today's boundary
+      // must still say what it actually did.
+      mealContext: decision.breakdown[0]?.mealContext ?? null,
+    } as Prisma.InputJsonValue,
+    breakdown: breakdown as unknown as Prisma.InputJsonValue,
+    chosenIds,
+    radiusTier: decision.radiusTier,
   }
+}
+
+/**
+ * Save a decision and its audit row TOGETHER, so deleting an account can never
+ * catch one without the other (see services/accountDeletion.ts).
+ *
+ * The audit still never costs anyone their decision: if it can't be written, the
+ * decision is saved alone. The one error that gets out is isAccountGone.
+ */
+export async function saveDecision(
+  data: Prisma.DecisionSessionUncheckedCreateInput,
+  audit: DecisionAudit | null,
+): Promise<DecisionSession> {
+  if (audit) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        const session = await tx.decisionSession.create({ data })
+        await tx.decisionLog.create({ data: auditRow(audit, session.id) })
+        return session
+      })
+    } catch (err) {
+      if (isAccountGone(err)) throw err
+      console.error('[DecisionEngine] failed to write DecisionLog:', err)
+    }
+  }
+  return prisma.decisionSession.create({ data })
 }
 
 /**

@@ -10,6 +10,7 @@ import GhostButton from '../../components/GhostButton'
 import BudgetSheet from '../../components/BudgetSheet'
 import { useAuth } from '../../contexts/AuthContext'
 import {
+  clearGuestData,
   getDecisionHistory,
   prettyTag,
   updatePreferences,
@@ -24,6 +25,8 @@ import {
 } from '../../lib/budget'
 import { PRIVACY_URL, TERMS_URL, openLegal } from '../../lib/legal'
 import { historyKey } from '../../lib/session'
+import { clearFailureMessage, deleteFailureMessage } from '../../lib/erasure'
+import { resetSwipeSession } from '../../lib/swipeSession'
 import { usePressed } from '../../lib/usePressed'
 import { OPTION_HIGHLIGHT_MS } from '../../components/OptionSelector'
 
@@ -157,7 +160,6 @@ function Row({
   value,
   onPress,
   danger,
-  muted,
   right,
   last,
 }: {
@@ -165,11 +167,10 @@ function Row({
   value?: string
   onPress?: () => void
   danger?: boolean
-  muted?: boolean
   right?: React.ReactNode
   last?: boolean
 }) {
-  const labelColor = danger ? (muted ? '#7A2A2C' : '#E8272A') : '#F2EDE8'
+  const labelColor = danger ? '#E8272A' : '#F2EDE8'
   const { pressed, pressHandlers } = usePressed()
 
   return (
@@ -235,7 +236,10 @@ function Row({
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets()
   const router = useRouter()
-  const { isAuthenticated, user, logout, applyUser } = useAuth()
+  const { isAuthenticated, user, logout, deleteAccount, applyUser } = useAuth()
+  const clearLink = usePressed()
+  /** Deleting the account, or clearing guest data: wait, don't double-tap. */
+  const [erasing, setErasing] = useState(false)
 
   /* --- Live preference editing -----------------------------------
    *
@@ -313,13 +317,49 @@ export default function ProfileScreen() {
 
   const confirmDelete = () => {
     Alert.alert(
-      'Delete account',
-      'This will permanently remove your account and history. This cannot be undone.',
+      'Delete your account?',
+      "This permanently deletes your account, history and taste profile. It can't be undone.",
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: () => logout() },
+        { text: 'Delete', style: 'destructive', onPress: () => void removeAccount() },
       ],
     )
+  }
+
+  const removeAccount = async () => {
+    setErasing(true)
+    try {
+      await deleteAccount()
+      router.replace('/welcome')
+    } catch (err) {
+      Alert.alert("Couldn't finish", deleteFailureMessage(err))
+    } finally {
+      setErasing(false)
+    }
+  }
+
+  const confirmClear = () => {
+    Alert.alert(
+      'Clear your data?',
+      "This permanently deletes the decisions made on this phone while signed out. It can't be undone.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Clear', style: 'destructive', onPress: () => void clearData() },
+      ],
+    )
+  }
+
+  const clearData = async () => {
+    setErasing(true)
+    try {
+      await clearGuestData()
+      resetSwipeSession()
+      router.replace('/welcome')
+    } catch (err) {
+      Alert.alert("Couldn't finish", clearFailureMessage(err))
+    } finally {
+      setErasing(false)
+    }
   }
 
   /* ---------- Logged out ---------- */
@@ -363,6 +403,24 @@ export default function ProfileScreen() {
             onPress={() => router.push('/(auth)/signup')}
           />
         </View>
+        <Pressable
+          onPress={confirmClear}
+          disabled={erasing}
+          hitSlop={12}
+          {...clearLink.pressHandlers}
+          style={{ marginTop: 12, opacity: clearLink.pressed ? 0.6 : 1 }}
+        >
+          <Text
+            style={{
+              fontFamily: 'DMSans_500Medium',
+              fontSize: 13,
+              color: '#8A847E',
+              textDecorationLine: 'underline',
+            }}
+          >
+            {erasing ? 'Clearing…' : 'Clear my data'}
+          </Text>
+        </Pressable>
       </View>
     )
   }
@@ -469,8 +527,13 @@ export default function ProfileScreen() {
 
       {/* Danger zone */}
       <SectionCard title="Danger zone">
-        <Row label="Log out" danger onPress={() => logout()} />
-        <Row label="Delete account" danger muted onPress={confirmDelete} last />
+        <Row label="Log out" danger onPress={erasing ? undefined : () => logout()} />
+        <Row
+          label={erasing ? 'Deleting…' : 'Delete account'}
+          danger
+          onPress={erasing ? undefined : confirmDelete}
+          last
+        />
       </SectionCard>
 
       {/* The same selector the Decide flow's budget pill opens. */}

@@ -10,8 +10,8 @@ import { LEGAL_UPDATED, PRIVACY_EMAIL } from '../lib/legal'
  * same commit — a privacy policy that has drifted from the code is worse than
  * no privacy policy, because people have relied on it.
  *
- * Known gaps are stated as gaps, not papered over (see "Deleting your data":
- * there is no in-app delete endpoint yet, so the page says to email us).
+ * "Deleting your data" describes server/src/services/accountDeletion.ts, and the
+ * 30-day limit on backups is a promise a person has to keep.
  */
 export default function Privacy() {
   return (
@@ -34,7 +34,7 @@ export default function Privacy() {
         <li>
           <strong>Your name and email address</strong>, as you enter them at
           signup. Earlier versions of the app also ask for a phone number. We no
-          longer store it, and the numbers given to us before are being deleted.
+          longer store it, and the numbers given to us before have been deleted.
         </li>
         <li>
           <strong>Your password, stored only as a bcrypt hash.</strong> We never
@@ -87,9 +87,12 @@ export default function Privacy() {
           neighbourhood instead of using GPS.
         </li>
         <li>
-          Those coordinates are used to rank restaurants by distance, and{' '}
+          Those coordinates are used to rank restaurants by distance. If you
+          have an account,{' '}
           <strong>they are recorded in the decision log</strong> described below
-          so a past recommendation can be explained or reproduced.
+          so a past recommendation can be explained or reproduced. If you use
+          the app without an account, we use them for that one answer and{' '}
+          <strong>do not record them</strong>.
         </li>
       </ul>
 
@@ -111,22 +114,29 @@ export default function Privacy() {
         </li>
         <li>
           <strong>A decision log</strong> for each recommendation: the filters
-          used, the coordinates if any, and the scores behind each of the three
-          picks. This is how we debug a bad recommendation and improve the
+          used, the scores behind the picks and, if you have an account, the
+          coordinates and distances. This is how we debug a bad recommendation and improve the
           engine.
         </li>
       </ul>
       <p>
-        If you use the app without an account, decisions are still recorded but
-        are not linked to any person — there is no account for them to belong
-        to.
+        If you use the app without an account, decisions are still recorded,
+        including the name of an area if you picked one, but not your
+        coordinates. After a nearby search, the three restaurants we showed can
+        still suggest the general area. These decisions are not linked to any
+        person. Your phone keeps a private list of them so that you can delete
+        them; see &ldquo;Deleting
+        your data&rdquo;. Decisions made without an account before January 2027
+        may include coordinates.
       </p>
 
       <h3>On your device</h3>
       <p>
         The app stores your login token and a copy of your account details in
         the operating system&apos;s secure storage (Keychain on iOS), so you stay
-        signed in without a connection. Both are removed when you log out. Your current swipe session and liked list
+        signed in without a connection. Both are removed when you log out. If you
+        use the app without an account, it keeps the list of your decisions there
+        too, until you clear it. Your current swipe session and liked list
         live in memory only and are gone when you close the app. The website
         stores no cookies for tracking; it keeps a service-worker cache so it
         loads quickly and one short-lived flag used to recover from a bad
@@ -234,8 +244,12 @@ export default function Privacy() {
         </li>
         <li>
           <strong>Decision logs</strong> — kept while they are useful for
-          debugging and improving the engine, and deleted or disconnected from
-          your account when you delete your account.
+          debugging and improving the engine, and deleted when you delete your
+          account.
+        </li>
+        <li>
+          <strong>Backups</strong> — copies of our database, each deleted within
+          30 days. Something you delete can remain in a backup until then.
         </li>
         <li>
           <strong>Waitlist emails</strong> — until launch, or until you ask us
@@ -245,14 +259,27 @@ export default function Privacy() {
 
       <h2>Deleting your data</h2>
       <p>
-        Email <a href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</a> from the
-        address on your account and ask us to delete it. We will confirm and
-        delete your account, your decision history and your taste profile within{' '}
-        <strong>30 days</strong>.
+        <strong>If you have an account:</strong> in the app, open Profile and
+        tap <strong>Delete account</strong>. This immediately and permanently
+        deletes your account, your decision history, your taste profile and your
+        decision logs, including locations. Every phone signed in to the account
+        loses access. You can sign up again with the same email, as a new user.
       </p>
       <p>
-        You can also ask us to remove your waitlist email, or to send you a copy
-        of what we hold about you, at the same address.
+        <strong>If you use the app without an account:</strong> open Profile and
+        tap <strong>Clear my data</strong>. This deletes the decisions made on
+        that phone while signed out. We can&apos;t match decisions made with
+        older versions of the app to a phone, because nothing links them.
+      </p>
+      <p>
+        Both need the current version of the app. In older versions,
+        &ldquo;Delete account&rdquo; only signs you out, so update first.
+      </p>
+      <p>
+        The website waitlist is separate, and deleting your account does not
+        remove you from it. To be removed from the waitlist, or to get a copy of
+        what we hold about you, email{' '}
+        <a href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</a>.
       </p>
 
       <h2>Your rights</h2>

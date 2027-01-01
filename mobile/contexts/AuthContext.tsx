@@ -14,6 +14,7 @@ import {
   authMe,
   authSignup,
   clearSession,
+  deleteMyAccount,
   getCachedUser,
   getToken,
   saveCachedUser,
@@ -23,6 +24,7 @@ import {
   type User,
 } from '../lib/api'
 import { HISTORY_KEY, checkSession } from '../lib/session'
+import { resetSwipeSession } from '../lib/swipeSession'
 
 interface AuthContextValue {
   user: User | null
@@ -31,6 +33,11 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<User>
   signup: (name: string, email: string, password: string) => Promise<User>
   logout: () => Promise<void>
+  /**
+   * Delete the account for good, then clear this phone. Throws, leaving the user
+   * signed in, unless the server confirmed it.
+   */
+  deleteAccount: () => Promise<void>
   /**
    * Replace the cached user after a server write (the taste quiz, a preference
    * edit). Without it the quiz saves successfully and then prefills from stale
@@ -153,6 +160,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     authLogout().catch(() => {})
   }, [forgetUser])
 
+  // The server first this time: nothing on the phone goes until it says yes.
+  const deleteAccount = useCallback(async () => {
+    await deleteMyAccount()
+    // The login is already dead, so a storage hiccup must not look like a failure.
+    await clearSession().catch(() => {})
+    resetSwipeSession()
+    forgetUser()
+  }, [forgetUser])
+
   return (
     <AuthContext.Provider
       value={{
@@ -162,6 +178,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         login,
         signup,
         logout,
+        deleteAccount,
         applyUser,
       }}
     >

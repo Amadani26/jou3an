@@ -107,9 +107,9 @@ export default function Terms() {
         you first, we will.
       </p>
       <p>
-        You can stop using Jou3an at any time, and you can ask us to delete your
-        account — see the{' '}
-        <a href="/privacy">Privacy Policy</a> for how.
+        You can stop using Jou3an at any time, and you can delete your account
+        yourself in the app, under Profile. The{' '}
+        <a href="/privacy">Privacy Policy</a> says what that removes.
       </p>
 
       <h2>Our content</h2>
